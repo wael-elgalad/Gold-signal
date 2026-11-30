@@ -12,6 +12,7 @@ npm-debug.log*
 # مخرجات الاختبار التاريخي
 trades*.csv
 *_trades.csv
+backtest_results.json
 
 # بيانات مؤقتة
 .cache/
