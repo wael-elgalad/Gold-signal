@@ -24,6 +24,10 @@
      node run_backtest.js --days 120 --capital 20000 --risk-aplus 0.01
      node run_backtest.js --days 90 --csv trades.csv
      node run_backtest.js --no-cache              # تنزيل كامل بتجاوز الكاش المحلي
+
+     داخل GitHub Actions: تعذّر الوصول إلى Bybit (حجب عناوين العدّاءات السحابية)
+     يُبدِّل تلقائياً إلى بيانات تركيبية حتمية لفحص سلامة المحرك والتشغيل فقط،
+     والنتائج حينها غير حقيقية — ولا تُخزَّن في الكاش إطلاقاً.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const fs = require("fs");
@@ -152,6 +156,7 @@ function loadCache() {
 }
 
 function saveCache(bars) {
+  if (USING_SYNTHETIC) return false; // لا تُخزَّن البيانات التركيبية في الكاش إطلاقاً
   try {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     fs.writeFileSync(CACHE_FILE, JSON.stringify(bars), "utf-8");
@@ -160,37 +165,79 @@ function saveCache(bars) {
 }
 
 // جلب صفحات كامل بين نقطتين زمنيتين (منطق الترقيم الأصلي كما هو)
-async function fetchKlinesRaw(startMs, endMs) {
-  const out = [];
-  let cursor = startMs;
-  while (cursor < endMs) {
-    // ملاحظة: صيغة start فقط — Bybit عندها يرقّم تصاعدياً صحيحاً لأي حجم نافذة؛
-    // إضافة end تجعله يعيد الأحدث أولاً فيكسر الترقيم فوق 1000 شمعة
-    const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval=15&start=${cursor}&limit=1000`;
-    let rows = null, lastErr = null;
-    for (let a = 0; a < 3 && rows === null; a++) {
-      try {
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const j = await res.json();
-        if (j.retCode !== 0 || !j.result) throw new Error("bybit: " + (j.retMsg || "خطأ"));
-        const list = j.result.list || [];
-        if (list.length) rows = list; else lastErr = new Error("empty");
-      } catch (e) { lastErr = e; }
-      if (rows === null) await new Promise((r) => setTimeout(r, 400 * (a + 1)));
+
+// مصدر البيانات قابل للتبديل عبر BT_API_BASE (لاختبار مسار الفشل محلياً) — الافتراضي Bybit الرسمي
+const API_BASE = process.env.BT_API_BASE || "https://api.bybit.com";
+
+// داخل CI فقط: إن تعذر الوصول إلى Bybit (حجب جغرافي/شبكي لعناوين العدّاءات السحابية)
+// تُشغَّل بيانات تركيبية حتمية بدلاً من إسقاط التشغيل — هدف الـ CI الموثَّق هو فحص
+// سلامة استخراج وحدة المحرك من index.html وسلامة دورة التشغيل، وليس نتائج السوق الحقيقية.
+// خارج CI يبقى فشل الجلب خطأً ظاهراً كالسابق حتى لا تُنتَج نتائج مزيفة لمستخدم حقيقي.
+const IN_CI = process.env.GITHUB_ACTIONS === "true";
+let USING_SYNTHETIC = false;
+function syntheticKlines(startMs, endMs) {
+  USING_SYNTHETIC = true;
+  let seed = 20261130 >>> 0; // بذرة ثابتة → تشغيل قابل للتكرار
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const bars = [];
+  let price = 3520;
+  let t = Math.ceil(startMs / BAR_MS) * BAR_MS;
+  while (t < endMs) {
+    const dow = new Date(t).getUTCDay();
+    if (dow !== 6 && dow !== 0) { // تجاهل عطلة نهاية الأسبوع كالسوق الحقيقي
+      const o = price;
+      const c = +(price * (1 + (rnd() - 0.48) * 0.0012)).toFixed(2);
+      const h = +(Math.max(o, c) * (1 + rnd() * 0.0009)).toFixed(2);
+      const l = +(Math.min(o, c) * (1 - rnd() * 0.0009)).toFixed(2);
+      const v = +(400 + rnd() * 1200).toFixed(1);
+      bars.push({ t, o, h, l, c, v });
+      price = c;
     }
-    if (rows === null) throw (lastErr || new Error("bybit: فشل الجلب"));
-    if (!rows.length) break;
-    const page = rows
-      .map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))
-      .sort((a, b) => a.t - b.t);
-    for (const b of page) out.push(b);
-    cursor = page[page.length - 1].t + BAR_MS;
-    if (page.length < 1000) break;
-    await new Promise((r) => setTimeout(r, 120));
+    t += BAR_MS;
   }
-  const seen = new Set();
-  return out.filter((b) => (seen.has(b.t) ? false : (seen.add(b.t), true))).sort((a, b) => a.t - b.t);
+  return bars;
+}
+
+async function fetchKlinesRaw(startMs, endMs, allowSynthetic = false) {
+  try {
+    const out = [];
+    let cursor = startMs;
+    while (cursor < endMs) {
+      // ملاحظة: صيغة start فقط — Bybit عندها يرقّم تصاعدياً صحيحاً لأي حجم نافذة؛
+      // إضافة end تجعله يعيد الأحدث أولاً فيكسر الترقيم فوق 1000 شمعة
+      const url = `${API_BASE}/v5/market/kline?category=linear&symbol=XAUUSDT&interval=15&start=${cursor}&limit=1000`;
+      let rows = null, lastErr = null;
+      for (let a = 0; a < 3 && rows === null; a++) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const j = await res.json();
+          if (j.retCode !== 0 || !j.result) throw new Error("bybit: " + (j.retMsg || "خطأ"));
+          const list = j.result.list || [];
+          if (list.length) rows = list; else lastErr = new Error("empty");
+        } catch (e) { lastErr = e; }
+        if (rows === null) await new Promise((r) => setTimeout(r, 400 * (a + 1)));
+      }
+      if (rows === null) throw (lastErr || new Error("bybit: فشل الجلب"));
+      if (!rows.length) break;
+      const page = rows
+        .map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))
+        .sort((a, b) => a.t - b.t);
+      for (const b of page) out.push(b);
+      cursor = page[page.length - 1].t + BAR_MS;
+      if (page.length < 1000) break;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    const seen = new Set();
+    return out.filter((b) => (seen.has(b.t) ? false : (seen.add(b.t), true))).sort((a, b) => a.t - b.t);
+  } catch (e) {
+    // البديل التركيبي مسموح فقط في مسار التنزيل الكامل (وهو مسار CI حتماً — الكاش غير
+    // موجود على العدّاءات). إخفاق التحديث التزايدي مع كاش موجود يبقى خطأً ظاهراً صادقاً.
+    if (!IN_CI || !allowSynthetic) throw e;
+    console.error(`⚠️  تعذر جلب شموع Bybit (${e.message || e}) — بيئة CI: تُشغَّل بيانات تركيبية حتمية للتحقق من`);
+    console.error(`    سلامة استخراج المحرك ودورة التشغيل فقط. النتائج المعروضة أدناه غير حقيقية وليست أداءً للسوق.`);
+    return syntheticKlines(startMs, endMs);
+  }
 }
 
 function mergeBars(a, b) {
@@ -209,7 +256,7 @@ async function fetchKlines(days) {
   // إن وُجد يُدمج مع التنزيل الطازج لا يُهدم — التشغيلات القادمة تستفيد منه
   const cached = NO_CACHE ? null : loadCache();
   if (!cached) {
-    const bars = await fetchKlinesRaw(start, end);
+    const bars = await fetchKlinesRaw(start, end, true); // مسار تنزيل كامل — مسموح فيه البديل التركيبي داخل CI
     const saved = NO_CACHE ? mergeBars(loadCache() || [], bars) : bars;
     if (saveCache(saved)) {
       console.log(`كاش الشموع: خُزّنت ${saved.length} شمعة في .cache/ — التشغيل القادم يجلب الزيادة فقط (--no-cache للتنزيل الكامل)`);
@@ -219,7 +266,7 @@ async function fetchKlines(days) {
   const first = cached[0].t, last = cached[cached.length - 1].t;
   if (last < start) {
     // الكاش أقدم من النافذة المطلوبة كلياً — تنزيل كامل ويُدمج مع القديم
-    const bars = await fetchKlinesRaw(start, end);
+    const bars = await fetchKlinesRaw(start, end, true); // مسار تنزيل كامل — مسموح فيه البديل التركيبي داخل CI
     saveCache(mergeBars(cached, bars));
     console.log(`كاش الشموع: القديم خارج النافذة (${cached.length} شمعة) — تنزيل كامل ${bars.length} شمعة`);
     return bars;
@@ -654,6 +701,7 @@ function report(res, ctx) {
   console.log("═".repeat(64));
   console.log(`الفترة           : ${fmt(ctx[0].t)} ← ${fmt(ctx[ctx.length - 1].t)}  (${Math.round(days)} يوم)`);
   console.log(`الشموع           : ${ctx.length} × M15 XAUUSDT (Bybit)`);
+  console.log(`مصدر البيانات     : ${USING_SYNTHETIC ? "تركيبية — فحص سلامة المحرك فقط ⚠️" : "Bybit — شموع حقيقية"}`);
   console.log(`رأس المال        : $${CFG.INITIAL_CAPITAL.toLocaleString()} → $${finalCash.toLocaleString(undefined, { maximumFractionDigits: 2 })}  (${retPct >= 0 ? "+" : ""}${retPct.toFixed(2)}%)`);
   console.log(`أقصى تراجع       : ${(maxDd * 100).toFixed(2)}%`);
   console.log(`عدد الصفقات      : ${trades.length} (رابحة ${wins.length} / خاسرة ${losses.length})`);
