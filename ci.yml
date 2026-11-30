@@ -1,0 +1,28 @@
+# CI — فحص الصيغة + اختبار دخان للاختبار التاريخي.
+# الهدف: كسر استخراج وحدة المحرك من index.html أو أخطاء التشغيل تُكتشف على كل تعديل
+# لا عند الحاجة الفعلية للنتائج.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: فحص صيغة السكربت
+        run: node --check run_backtest.js
+
+      - name: اختبار دخان — استخراج المحرك وتشغيل 12 يوماً
+        run: node run_backtest.js --days 12 --capital 10000
