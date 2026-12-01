@@ -82,7 +82,7 @@ node run_backtest.js --days 60 --no-be-atr          # بلا تعادل عند 2
 
 ---
 
-## النشر (بديل Vercel المجاني: GitHub Pages)
+## النشر على GitHub Pages (مجاني)
 
 المشروع ملفات ثابتة فقط — أي استضافة ثابتة تكفي. لتفعيل GitHub Pages (يُحدَّث تلقائياً مع كل commit):
 1. إعدادات المستودع ← Pages.
