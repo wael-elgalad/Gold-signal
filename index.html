@@ -477,6 +477,7 @@ section.card,#decision{scroll-margin-top:60px}
     BOS_LOOKBACK: 8, BOS_LEVEL_MIN_AGE: 8, BOS_CLOSE_POS: 0.70, CHOCH_LOOKBACK: 5,
     H1_SLOPE_WINDOW: 20, H4_SLOPE_WINDOW: 30, VOL_PCT_WINDOW: 1000,
     H1_TREND_FILTER: true, // التحسين 6: بوابة ترند الساعة — انحدار EMA50 على H1 يجب أن يميل مع الاتجاه (صاعد للشراء، هابط للبيع) — تُلغى بـ H1_TREND_FILTER: false
+    TREND_CONFIRM: true, // التحسين 7: تأكيد زخم الشراء الاتجاهي على M15 — MACD فوق الصفر وإغلاق فوق EMA50 صاعدة — تُلغى بـ TREND_CONFIRM: false
     VOL_PCT_OK: [25, 80], VOL_PCT_EDGE: [15, 92], BB_WIDTH_PCT_CHOP: 85,
     ADX_TREND: 22, ADX_STRONG: 25,
     MACRO_MODE: "D1", MACRO_D1_ADX: 22,
@@ -1330,6 +1331,14 @@ section.card,#decision{scroll-margin-top:60px}
       }
       if (!h1SlopeOk(long, row)) continue; // التحسين 6: ترند الساعة مع الاتجاه إجباري — قبل حساب العوامل
 
+      // التحسين 7: تأكيد الزخم للشراء الاتجاهي على M15 — ترتيب المتوسطات مع الاتجاه (EMA21 فوق EMA50)،
+      // إغلاق فوق EMA50، وزخم MACD موجب. يمنع شراء ارتدادات صادرة بينما M15 يتقلب للأسفل
+      // (الدليل: إشارة DEMAND_PB بتاريخ 2026-11-30 11:15UTC دخلت 3669.57 وخط MACD -1.60
+      // وEMA21 أدنى من EMA50 بفارق 3.4$ رغم أن الهستوجرام موجب — ضُرب وقفها بعد 5 شموع).
+      if (C.TREND_CONFIRM !== false && regime === "TREND_UP" && long) {
+        if (!(row.ema21 > row.ema50 && row.close > row.ema50 && row.macd_hist > 0)) continue;
+      }
+
       const factors = {
         h4_trend: fH4(row, long), h1_trend: fH1(row, long, regime),
         momentum: fMom(row, long), adx: fAdx(row, long, regime),
@@ -1639,6 +1648,10 @@ section.card,#decision{scroll-margin-top:60px}
         blockers.push(`ADX H4 (${Math.round(isN(row.h4_adx) ? 0 : row.h4_adx)}) — البيع يتطلب ≥ ${C.SHORT_H4_ADX}`);
       if (!h1SlopeOk(long, row))
         blockers.push(`ترند الساعة: انحدار EMA50 على H1 ${row.h1_ema50_slope > 0 ? "صاعد" : "هابط"} — ${long ? "الشراء يتطلب ميل EMA50 الساعية صاعداً" : "البيع يتطلب ميل EMA50 الساعية هابطاً"}`);
+      // التحسين 7: عرض المانع الجديد تفسيرياً في التشخيص (الطبقة الفعلية في evaluateSignalCore)
+      if (C.TREND_CONFIRM !== false && regime === "TREND_UP" && long &&
+          !(row.ema21 > row.ema50 && row.close > row.ema50 && row.macd_hist > 0))
+        blockers.push("تأكيد الزخم: الشراء الاتجاهي يتطلب EMA21 فوق EMA50 وإغلاقاً فوق EMA50 وزخم MACD موجب على M15");
       // بوابات طبقة المراقبة — عرض تفسيري فقط (الطبقة الفعلية في evaluateWatch):
       // الموانع أعلاه هي أول بواباتها، وما يلي يكمل السلسلة بعد اجتيازها
       const wg = [];
@@ -1912,6 +1925,14 @@ section.card,#decision{scroll-margin-top:60px}
 - غياب البيانات (شبكة/سقف طلبات/تعارض مصادر) → عودة كاملة للافتراض المحافظ «الوقف أولاً»
   على مستوى شمعة M15 كاملة — سلوك v2 حرفياً.
 التوافق: المتصفح (window.EMP_AUDIT) و Node للاختبار (module.exports). */
+
+// ── الرمز المركزي ──
+// يُعرَّف مرة واحدة هنا (أعلى نطاق الصفحة، مرئي لكل السكربتات اللاحقة) ويُشتق منه
+// كل الاستدعاء الوظيفي: طلبات REST للشموع، اشتراكات وتحققات WebSocket، وحدة التدقيق.
+// يجب أن يطابق ثابت SYMBOL داخل run_backtest.js. تغيير الرمز = تعديل سطر واحد.
+// النصوص العربية العرضية (الترويسة، التذييل، الرسائل) تبقى حرفية عمداً — توثيق لا سلوك.
+const SYMBOL = "XAUUSDT";
+
 (function () {
   "use strict";
   const WIN_MS = 15 * 60000;          // نافذة شمعة M15 واحدة
@@ -1946,7 +1967,7 @@ section.card,#decision{scroll-margin-top:60px}
   // جلب نطاق من نوافذ M15 في طلب واحد (تحسين الميزانية: طلب واحد ≈ 4 نوافذ ≈ 240 شمعة دقيقة ≤ حد Bybit 1000)
   async function fetchWindows(winStart, nWin) {
     nWin = Math.max(1, Math.min(nWin | 0, 16));
-    const url = "https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT" +
+    const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${SYMBOL}` +
       `&interval=1&start=${winStart}&end=${winStart + nWin * WIN_MS - 1}&limit=${nWin * 60}`;
     const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
@@ -2454,7 +2475,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         let cursor = startTimeMs;
         const end = Date.now();
         while (cursor < end) {
-          const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT` +
+          const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${SYMBOL}` +
             `&interval=15&start=${cursor}&limit=1000`;
           // إعادة محاولة لكل صفحة — تعثر لحظي لا يدفنّا للمصدر البديل
           let rows = null, lastErr = null;
@@ -3918,7 +3939,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     ws.onopen = () => {
       if (liveWs !== ws) return;
       liveLastMsg = Date.now();
-      try { ws.send(JSON.stringify({ op: "subscribe", args: ["tickers.XAUUSDT", "kline.15.XAUUSDT"] })); } catch (e) { /* */ }
+      try { ws.send(JSON.stringify({ op: "subscribe", args: [`tickers.${SYMBOL}`, `kline.15.${SYMBOL}`] })); } catch (e) { /* */ }
       livePing = setInterval(() => { try { ws.send(JSON.stringify({ op: "ping" })); } catch (e) { /* */ } }, 20000);
       liveWatch = setInterval(() => { if (Date.now() - liveLastMsg > LIVE_STALE_MS) liveDrop(ws); }, 5000);
     };
@@ -3928,12 +3949,12 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       // ج: اشتراك شموع M15 — تأكيد الإغلاق من القناة الحية يطلق دورة التحديث حتى لو خنق المتصفح
       // مؤقتات الصفحة في الخلفية (المصدر الثقة نفسه)، بمهلة الثبات ذاتها التي يستخدمها الجدول.
-      if (m && m.topic === "kline.15.XAUUSDT" && Array.isArray(m.data) && m.data[0]) {
+      if (m && m.topic === `kline.15.${SYMBOL}` && Array.isArray(m.data) && m.data[0]) {
         const c = m.data[0];
         if (c.confirm === true) wsKlineConfirm(+c.end);
         return;
       }
-      if (!m || m.topic !== "tickers.XAUUSDT" || !m.data) return;
+      if (!m || m.topic !== `tickers.${SYMBOL}` || !m.data) return;
       liveSpreadOnTicker(m.data);
       const p = parseFloat(m.data.lastPrice); // الرسائل الدلتا قد تخلو من lastPrice → تُتجاهل
       if (!(p > 0)) return;

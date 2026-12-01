@@ -23,16 +23,21 @@
      node run_backtest.js --days 180
      node run_backtest.js --days 120 --capital 20000 --risk-aplus 0.01
      node run_backtest.js --days 90 --csv trades.csv
+     node run_backtest.js --days 90 --csv trades.csv --json    # + مخرجات JSON كاملة
+     node run_backtest.js --wf 6 --mc 2000                     # التحكم في Walk-Forward وMonte Carlo
+     node run_backtest.js --no-wf --no-mc                      # تعطيل تحليلات الاستقرار
      node run_backtest.js --no-cache              # تنزيل كامل بتجاوز الكاش المحلي
-
-     داخل GitHub Actions: تعذّر الوصول إلى Bybit (حجب عناوين العدّاءات السحابية)
-     يُبدِّل تلقائياً إلى بيانات تركيبية حتمية لفحص سلامة المحرك والتشغيل فقط،
-     والنتائج حينها غير حقيقية — ولا تُخزَّن في الكاش إطلاقاً.
+     node run_backtest.js --no-trend-confirm      # تعطيل بوابة تأكيد الزخم (التحسين 7) لعزل أثرها
+     node run_backtest.js --no-spike-freeze       # تعطيل تجميد ما بعد انفجار التقلب (التحسين 8)
+     node run_backtest.js --no-be-atr             # تعطيل التعادل عند ربح 2×ATR (التحسين 9)
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+
+// الرمز المركزي — غيّره من هنا فقط (يجب أن يطابق ثابت SYMBOL داخل index.html)
+const SYMBOL = "XAUUSDT";
 
 // ═══════════════════════════════════════════════════════════════════════
 // تحميل المحرك الرسمي: يُستخرج حرفياً من index.html وقت التشغيل في الذاكرة
@@ -109,7 +114,11 @@ const CFG = {
   BE_TRIGGER_TP: 1,                 // بعد TP1: وقف إلى التعادل
   TRAIL_TRIGGER_TP: 2,              // بعد TP2: وقف متحرك
   BE_OFFSET_ATR: 0.10,              // التعادل + هامش ATR صغير
+  BE_ATR_PROFIT: 2.0,               // التحسين 9: تعادل عند ربح غير محقق ≥ 2×ATR حتى دون لمس TP1 — يُلغى بـ 0
   TRAIL_ATR_MULT: C.TRAIL_LIMIT_MAX_ATR,      // 1.5 ATR خلف الأفضل
+  // فلتر انفجار التقلب (التحسين 8): شمعة مداها > SPIKE_RANGE_ATR×ATR = تصفية/كنس سيولة — يُلغى بـ SPIKE_FREEZE_BARS: 0
+  SPIKE_RANGE_ATR: 3.0,             // عتبة شمعة الانفجار (مداها مقابل ATR14)
+  SPIKE_FREEZE_BARS: 4,             // تجميد إشارات جديدة لعدد شموع بعد الانفجار
   // الخروج الزمني — مطابق أفق المعايرة ADAPT_HORIZON في المحرك
   TIME_STOP_BARS: C.ADAPT_HORIZON,  // خروج سوقي بعد 8 شموع مهما كانت الحالة
   STALE_BARS: 24,                   // بعد 6 ساعات: خروج "متقادم" إن كان الاتجاه عكسياً
@@ -132,6 +141,44 @@ if (argVal("--risk-b")) CFG.RISK_B = parseFloat(argVal("--risk-b"));
 if (argVal("--max-trades-day")) CFG.MAX_TRADES_PER_DAY = parseInt(argVal("--max-trades-day"), 10);
 const CSV_OUT = argVal("--csv");
 
+// ═════════ تحليلات الباقة الثانية (v1.2.0) — واجهة الأوامر ═════════
+// --json [مسار]  : كتابة كل النتائج في ملف JSON واحد (افتراضي backtest_results.json)
+// --wf N         : عدد نوافذ Walk-Forward المتتالية (افتراضي 4؛ --no-wf للتعطيل)
+// --wf-warmup N  : شموع التسخين قبل كل نافذة تُستبعد صفقاتها (افتراضي 300)
+// --mc N         : تكرارات Monte Carlo على تسلسل الصفقات (افتراضي 1000؛ --no-mc للتعطيل)
+// --mc-seed N    : بذرة العشوائية (افتراضي 42 — النتائج قابلة للتكرار حرفياً)
+function argOpt(name, def) {
+  const i = argv.indexOf(name);
+  if (i < 0) return null;
+  const nxt = argv[i + 1];
+  return nxt === undefined || nxt.startsWith("--") ? def : nxt;
+}
+const JSON_OUT = argOpt("--json", "backtest_results.json");   // null = مخرجات JSON معطّلة
+const WF_WINDOWS = argv.includes("--no-wf") ? 0
+  : Math.max(0, parseInt(argOpt("--wf", "4"), 10) || 4);
+const WF_WARMUP = Math.max(100, parseInt(argOpt("--wf-warmup", "300"), 10) || 300);
+const MC_ITERS = argv.includes("--no-mc") ? 0
+  : Math.max(0, parseInt(argOpt("--mc", "1000"), 10) || 1000);
+const MC_SEED = parseInt(argOpt("--mc-seed", "42"), 10) || 42;
+
+// أعلام الباقة الثالثة (v1.3.0) — لعزل أثر كل تحسين في الاختبار الرجعي:
+//   --no-trend-confirm : تعطيل بوابة تأكيد زخم الشراء الاتجاهي داخل المحرك (التحسين 7)
+//   --no-spike-freeze  : تعطيل تجميد الإشارات بعد شمعة انفجار التقلب (التحسين 8)
+//   --no-be-atr        : تعطيل التعادل عند ربح 2×ATR (التحسين 9)
+const NO_TREND_CONFIRM = argv.includes("--no-trend-confirm");
+const NO_SPIKE_FREEZE = argv.includes("--no-spike-freeze");
+const NO_BE_ATR = argv.includes("--no-be-atr");
+if (NO_TREND_CONFIRM) EMP.C.TREND_CONFIRM = false;
+if (NO_SPIKE_FREEZE) CFG.SPIKE_FREEZE_BARS = 0;
+if (NO_BE_ATR) CFG.BE_ATR_PROFIT = 0;
+
+// رقم الإصدار من ملف VERSION (المصدر الوحيد للحقيقة) — يظهر في مخرجات JSON
+function readVersion(dir) {
+  try { return fs.readFileSync(path.join(dir, "VERSION"), "utf-8").trim() || "dev"; }
+  catch (e) { return "dev"; }
+}
+const RUNNER_VERSION = readVersion(__dirname);
+
 // ═══════════════════════════════ جلب البيانات ═══════════════════════════
 const BAR_MS = 900000;
 
@@ -139,7 +186,7 @@ const BAR_MS = 900000;
 //    والتشغيلات التالية تجلب الشموع الجديدة فقط فتصبح شبه فورية. المجلد مستثنى في .gitignore،
 //    و--no-cache يفرض تنزيلاً كاملاً. الكاش للسرعة فقط — منطق الجلب عبر Bybit كما هو.
 const CACHE_DIR = path.join(__dirname, ".cache");
-const CACHE_FILE = path.join(CACHE_DIR, "XAUUSDT_m15.json");
+const CACHE_FILE = path.join(CACHE_DIR, SYMBOL + "_m15.json");
 const NO_CACHE = argv.includes("--no-cache");
 
 function loadCache() {
@@ -156,7 +203,6 @@ function loadCache() {
 }
 
 function saveCache(bars) {
-  if (USING_SYNTHETIC) return false; // لا تُخزَّن البيانات التركيبية في الكاش إطلاقاً
   try {
     fs.mkdirSync(CACHE_DIR, { recursive: true });
     fs.writeFileSync(CACHE_FILE, JSON.stringify(bars), "utf-8");
@@ -165,79 +211,37 @@ function saveCache(bars) {
 }
 
 // جلب صفحات كامل بين نقطتين زمنيتين (منطق الترقيم الأصلي كما هو)
-
-// مصدر البيانات قابل للتبديل عبر BT_API_BASE (لاختبار مسار الفشل محلياً) — الافتراضي Bybit الرسمي
-const API_BASE = process.env.BT_API_BASE || "https://api.bybit.com";
-
-// داخل CI فقط: إن تعذر الوصول إلى Bybit (حجب جغرافي/شبكي لعناوين العدّاءات السحابية)
-// تُشغَّل بيانات تركيبية حتمية بدلاً من إسقاط التشغيل — هدف الـ CI الموثَّق هو فحص
-// سلامة استخراج وحدة المحرك من index.html وسلامة دورة التشغيل، وليس نتائج السوق الحقيقية.
-// خارج CI يبقى فشل الجلب خطأً ظاهراً كالسابق حتى لا تُنتَج نتائج مزيفة لمستخدم حقيقي.
-const IN_CI = process.env.GITHUB_ACTIONS === "true";
-let USING_SYNTHETIC = false;
-function syntheticKlines(startMs, endMs) {
-  USING_SYNTHETIC = true;
-  let seed = 20261130 >>> 0; // بذرة ثابتة → تشغيل قابل للتكرار
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  const bars = [];
-  let price = 3520;
-  let t = Math.ceil(startMs / BAR_MS) * BAR_MS;
-  while (t < endMs) {
-    const dow = new Date(t).getUTCDay();
-    if (dow !== 6 && dow !== 0) { // تجاهل عطلة نهاية الأسبوع كالسوق الحقيقي
-      const o = price;
-      const c = +(price * (1 + (rnd() - 0.48) * 0.0012)).toFixed(2);
-      const h = +(Math.max(o, c) * (1 + rnd() * 0.0009)).toFixed(2);
-      const l = +(Math.min(o, c) * (1 - rnd() * 0.0009)).toFixed(2);
-      const v = +(400 + rnd() * 1200).toFixed(1);
-      bars.push({ t, o, h, l, c, v });
-      price = c;
+async function fetchKlinesRaw(startMs, endMs) {
+  const out = [];
+  let cursor = startMs;
+  while (cursor < endMs) {
+    // ملاحظة: صيغة start فقط — Bybit عندها يرقّم تصاعدياً صحيحاً لأي حجم نافذة؛
+    // إضافة end تجعله يعيد الأحدث أولاً فيكسر الترقيم فوق 1000 شمعة
+    const url = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${SYMBOL}&interval=15&start=${cursor}&limit=1000`;
+    let rows = null, lastErr = null;
+    for (let a = 0; a < 3 && rows === null; a++) {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const j = await res.json();
+        if (j.retCode !== 0 || !j.result) throw new Error("bybit: " + (j.retMsg || "خطأ"));
+        const list = j.result.list || [];
+        if (list.length) rows = list; else lastErr = new Error("empty");
+      } catch (e) { lastErr = e; }
+      if (rows === null) await new Promise((r) => setTimeout(r, 400 * (a + 1)));
     }
-    t += BAR_MS;
+    if (rows === null) throw (lastErr || new Error("bybit: فشل الجلب"));
+    if (!rows.length) break;
+    const page = rows
+      .map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))
+      .sort((a, b) => a.t - b.t);
+    for (const b of page) out.push(b);
+    cursor = page[page.length - 1].t + BAR_MS;
+    if (page.length < 1000) break;
+    await new Promise((r) => setTimeout(r, 120));
   }
-  return bars;
-}
-
-async function fetchKlinesRaw(startMs, endMs, allowSynthetic = false) {
-  try {
-    const out = [];
-    let cursor = startMs;
-    while (cursor < endMs) {
-      // ملاحظة: صيغة start فقط — Bybit عندها يرقّم تصاعدياً صحيحاً لأي حجم نافذة؛
-      // إضافة end تجعله يعيد الأحدث أولاً فيكسر الترقيم فوق 1000 شمعة
-      const url = `${API_BASE}/v5/market/kline?category=linear&symbol=XAUUSDT&interval=15&start=${cursor}&limit=1000`;
-      let rows = null, lastErr = null;
-      for (let a = 0; a < 3 && rows === null; a++) {
-        try {
-          const res = await fetch(url, { cache: "no-store" });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const j = await res.json();
-          if (j.retCode !== 0 || !j.result) throw new Error("bybit: " + (j.retMsg || "خطأ"));
-          const list = j.result.list || [];
-          if (list.length) rows = list; else lastErr = new Error("empty");
-        } catch (e) { lastErr = e; }
-        if (rows === null) await new Promise((r) => setTimeout(r, 400 * (a + 1)));
-      }
-      if (rows === null) throw (lastErr || new Error("bybit: فشل الجلب"));
-      if (!rows.length) break;
-      const page = rows
-        .map((r) => ({ t: +r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))
-        .sort((a, b) => a.t - b.t);
-      for (const b of page) out.push(b);
-      cursor = page[page.length - 1].t + BAR_MS;
-      if (page.length < 1000) break;
-      await new Promise((r) => setTimeout(r, 120));
-    }
-    const seen = new Set();
-    return out.filter((b) => (seen.has(b.t) ? false : (seen.add(b.t), true))).sort((a, b) => a.t - b.t);
-  } catch (e) {
-    // البديل التركيبي مسموح فقط في مسار التنزيل الكامل (وهو مسار CI حتماً — الكاش غير
-    // موجود على العدّاءات). إخفاق التحديث التزايدي مع كاش موجود يبقى خطأً ظاهراً صادقاً.
-    if (!IN_CI || !allowSynthetic) throw e;
-    console.error(`⚠️  تعذر جلب شموع Bybit (${e.message || e}) — بيئة CI: تُشغَّل بيانات تركيبية حتمية للتحقق من`);
-    console.error(`    سلامة استخراج المحرك ودورة التشغيل فقط. النتائج المعروضة أدناه غير حقيقية وليست أداءً للسوق.`);
-    return syntheticKlines(startMs, endMs);
-  }
+  const seen = new Set();
+  return out.filter((b) => (seen.has(b.t) ? false : (seen.add(b.t), true))).sort((a, b) => a.t - b.t);
 }
 
 function mergeBars(a, b) {
@@ -256,7 +260,7 @@ async function fetchKlines(days) {
   // إن وُجد يُدمج مع التنزيل الطازج لا يُهدم — التشغيلات القادمة تستفيد منه
   const cached = NO_CACHE ? null : loadCache();
   if (!cached) {
-    const bars = await fetchKlinesRaw(start, end, true); // مسار تنزيل كامل — مسموح فيه البديل التركيبي داخل CI
+    const bars = await fetchKlinesRaw(start, end);
     const saved = NO_CACHE ? mergeBars(loadCache() || [], bars) : bars;
     if (saveCache(saved)) {
       console.log(`كاش الشموع: خُزّنت ${saved.length} شمعة في .cache/ — التشغيل القادم يجلب الزيادة فقط (--no-cache للتنزيل الكامل)`);
@@ -266,7 +270,7 @@ async function fetchKlines(days) {
   const first = cached[0].t, last = cached[cached.length - 1].t;
   if (last < start) {
     // الكاش أقدم من النافذة المطلوبة كلياً — تنزيل كامل ويُدمج مع القديم
-    const bars = await fetchKlinesRaw(start, end, true); // مسار تنزيل كامل — مسموح فيه البديل التركيبي داخل CI
+    const bars = await fetchKlinesRaw(start, end);
     saveCache(mergeBars(cached, bars));
     console.log(`كاش الشموع: القديم خارج النافذة (${cached.length} شمعة) — تنزيل كامل ${bars.length} شمعة`);
     return bars;
@@ -381,8 +385,10 @@ function runBacktest(ctx) {
   const equityCurve = [];
   const dayPnl = {}, dayTrades = {}, weekTrades = {};
   const lastLossDirBar = {}, lastExitBar = {};
+  let spikeUntil = -1;              // التحسين 8: تُجمَّد الإشارات الجديدة حتى هذا الفهرس بعد شمعة انفجار
   const stats = {
     signals: 0, blocked_session: 0, blocked_cooldown: 0, blocked_daily_stop: 0,
+    blocked_spike: 0,
     blocked_limits: 0, blocked_sl_wide: 0, blocked_in_trade: 0, reversals: 0,
     weekend_exits: 0, stale_exits: 0, time_exits: 0, be_moves: 0, trail_moves: 0,
     tp_fills: [0, 0, 0, 0, 0], limit_placed: 0, limit_filled: 0, limit_expired: 0,
@@ -418,6 +424,8 @@ function runBacktest(ctx) {
   }
 
   function gatesOk(sig, i, hour, weekday, day, week) {
+    // التحسين 8: تجميد الإشارات الجديدة بعد شمعة انفجار التقلب — التصفية/كنس السيولة ينتج إشارات كاذبة
+    if (CFG.SPIKE_FREEZE_BARS > 0 && i <= spikeUntil) { stats.blocked_spike++; return false; }
     const inSession = CFG.ENTRY_HOUR_START <= hour && hour <= CFG.ENTRY_HOUR_END && weekday <= 4;
     const weekendBlock = CFG.NO_ENTRIES_WEEKEND &&
       (weekday >= 5 || (weekday === 4 && hour >= CFG.FLAT_FRIDAY_HOUR));
@@ -526,6 +534,12 @@ function runBacktest(ctx) {
     }
     if (tr.long) tr.highest_close = Math.max(tr.highest_close, c[i]);
     else tr.lowest_close = Math.min(tr.lowest_close, c[i]);
+    // التحسين 9: التعادل عند ربح غير محقق ≥ BE_ATR_PROFIT×ATR حتى دون لمس TP1 — يحمي الممتدات الكبيرة
+    // من انقلاب التصفية (الدليل: صفقة 2026-11-30 وصلت ~7×ATR ثم أُغلقت على وقف كامل بخسارة 1R)
+    if (CFG.BE_ATR_PROFIT > 0 && !tr.be_active) {
+      const unreal = tr.long ? (c[i] - tr.entry) : (tr.entry - c[i]);
+      if (unreal >= CFG.BE_ATR_PROFIT * atr[i]) { tr.be_active = true; stats.be_moves++; }
+    }
     // نقل الوقف للتعادل
     if (tr.be_active) {
       const dir = tr.long ? 1 : -1;
@@ -555,6 +569,14 @@ function runBacktest(ctx) {
     const weekday = pyWeekday(d);
     const day = dayKey(d);
     const week = isoWeek(d);
+
+    // التحسين 8: رصد شمعة انفجار التقلب (مداها > SPIKE_RANGE_ATR×ATR) — تجميد الإشارات الجديدة
+    // لعدد SPIKE_FREEZE_BARS شموع. الشمعة من نوع تصفية/كنس سيولة وإشارتها غالباً كاذبة، والدليل
+    // شمعة 2026-12-01 01:15UTC (هبوط 29.5$ ≈ 5×ATR) ارتد فوراً وعكس الصفقات الرابحة.
+    if (CFG.SPIKE_FREEZE_BARS > 0 && i > 0 &&
+        (h[i - 1] - l[i - 1]) > CFG.SPIKE_RANGE_ATR * atr[i - 1]) {
+      spikeUntil = Math.max(spikeUntil, (i - 1) + CFG.SPIKE_FREEZE_BARS);
+    }
 
     // ═══ (1) إغلاق نهاية الأسبوع عند الافتتاح ═══
     if (state.trade !== null && weekday === 4 && hour >= CFG.FLAT_FRIDAY_HOUR) {
@@ -701,7 +723,6 @@ function report(res, ctx) {
   console.log("═".repeat(64));
   console.log(`الفترة           : ${fmt(ctx[0].t)} ← ${fmt(ctx[ctx.length - 1].t)}  (${Math.round(days)} يوم)`);
   console.log(`الشموع           : ${ctx.length} × M15 XAUUSDT (Bybit)`);
-  console.log(`مصدر البيانات     : ${USING_SYNTHETIC ? "تركيبية — فحص سلامة المحرك فقط ⚠️" : "Bybit — شموع حقيقية"}`);
   console.log(`رأس المال        : $${CFG.INITIAL_CAPITAL.toLocaleString()} → $${finalCash.toLocaleString(undefined, { maximumFractionDigits: 2 })}  (${retPct >= 0 ? "+" : ""}${retPct.toFixed(2)}%)`);
   console.log(`أقصى تراجع       : ${(maxDd * 100).toFixed(2)}%`);
   console.log(`عدد الصفقات      : ${trades.length} (رابحة ${wins.length} / خاسرة ${losses.length})`);
@@ -718,7 +739,7 @@ function report(res, ctx) {
   console.log(`إشارات المولّد   : ${stats.signals} | دخول سوقي ${stats.market_entries} | تعبئة معلّق ${stats.limit_filled}/${stats.limit_placed}`);
   console.log(`أهداف محققة      : TP1 ${stats.tp_fills[0]} | TP2 ${stats.tp_fills[1]} | TP3 ${stats.tp_fills[2]} | TP4 ${stats.tp_fills[3]} | TP5 ${stats.tp_fills[4]}`);
   console.log(`مخارج            : وقف ${trades.filter((t) => t.exit_reasons.some((r) => r.startsWith("SL"))).length} | زمن ${stats.time_exits} | متقادم ${stats.stale_exits} | نهاية أسبوع ${stats.weekend_exits} | عكس ${stats.reversals}`);
-  console.log(`مرفوضات البوابات : جلسة ${stats.blocked_session} | تبريد ${stats.blocked_cooldown} | وقف يومي ${stats.blocked_daily_stop} | حدود ${stats.blocked_limits} | وقف واسع/ضيق ${stats.blocked_sl_wide} | صفقة جارية ${stats.blocked_in_trade}`);
+  console.log(`مرفوضات البوابات : جلسة ${stats.blocked_session} | تبريد ${stats.blocked_cooldown} | وقف يومي ${stats.blocked_daily_stop} | حدود ${stats.blocked_limits} | وقف واسع/ضيق ${stats.blocked_sl_wide} | صفقة جارية ${stats.blocked_in_trade} | انفجار تقلب ${stats.blocked_spike}`);
   console.log(`خانق المخاطرة    : تقليلات ${stats.throttle_reductions}`);
   console.log(`حركات الوقف      : تعادل ${stats.be_moves} | تحريك ${stats.trail_moves}`);
   console.log(line);
@@ -755,9 +776,304 @@ function exportCsv(res, file) {
   console.log(`\nحُفظ سجل الصفقات: ${file} (${res.trades.length} صفقة)`);
 }
 
+// ═══════════════ ملخص موحّد لمجموعة صفقات (v1.2.0) ═══════════════
+// يُستخدم للتقرير الرئيسي ولفتراض Walk-Forward على حد سواء حتى تتطابق الأرقام.
+// profit_factor بقيمة null تعني ∞ (لا خسائر محققة).
+function summarizeTrades(trades, equityCurve) {
+  let peak = -Infinity, maxDd = 0;
+  for (const p of equityCurve) {
+    if (p.eq > peak) peak = p.eq;
+    const dd = (peak - p.eq) / peak;
+    if (dd > maxDd) maxDd = dd;
+  }
+  const wins = trades.filter((t) => t.realized > 0);
+  const losses = trades.filter((t) => t.realized <= 0);
+  const grossWin = wins.reduce((s, t) => s + t.realized, 0);
+  const grossLoss = Math.abs(losses.reduce((s, t) => s + t.realized, 0));
+  const rs = trades.map((t) => (t.size * t.risk_dist > 0 ? t.realized / (t.size * t.risk_dist) : 0));
+  return {
+    trades: trades.length,
+    wins: wins.length,
+    losses: losses.length,
+    win_rate_pct: trades.length ? +((wins.length / trades.length) * 100).toFixed(1) : 0,
+    pnl: +trades.reduce((s, t) => s + t.realized, 0).toFixed(2),
+    max_dd_pct: +(maxDd * 100).toFixed(2),
+    profit_factor: grossLoss > 0 ? +(grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? null : 0),
+    avg_win: wins.length ? +(grossWin / wins.length).toFixed(2) : 0,
+    avg_loss: losses.length ? +(grossLoss / losses.length).toFixed(2) : 0,
+    avg_r: rs.length ? +(rs.reduce((s, v) => s + v, 0) / rs.length).toFixed(3) : 0,
+    fees: +trades.reduce((s, t) => s + t.fees, 0).toFixed(2),
+  };
+}
+
+// ═══════════════ جدول الأداء الشهري (v1.2.0) ═══════════════
+// تجميع الصفقات حسب شهر الدخول: العدد، الرابحة/الخاسرة، نسبة الربح، صافي
+// الربح، عامل الربح، وأقصى تراجع داخل الشهر من منحنى الحساب.
+function monthlyBreakdown(res) {
+  const months = new Map();
+  for (const t of res.trades) {
+    const key = new Date(t.entry_time).toISOString().slice(0, 7);
+    if (!months.has(key)) months.set(key, { month: key, trades: 0, wins: 0, losses: 0, pnl: 0, gross_win: 0, gross_loss: 0, max_dd_pct: 0 });
+    const m = months.get(key);
+    m.trades++;
+    if (t.realized > 0) { m.wins++; m.gross_win += t.realized; }
+    else { m.losses++; m.gross_loss += Math.abs(t.realized); }
+    m.pnl += t.realized;
+  }
+  const eqByMonth = new Map();
+  for (const p of res.equityCurve) {
+    const key = new Date(p.t).toISOString().slice(0, 7);
+    if (!eqByMonth.has(key)) eqByMonth.set(key, []);
+    eqByMonth.get(key).push(p.eq);
+  }
+  for (const [key, eqs] of eqByMonth) {
+    let peak = -Infinity, dd = 0;
+    for (const v of eqs) { if (v > peak) peak = v; const d = (peak - v) / peak; if (d > dd) dd = d; }
+    const m = months.get(key);
+    if (m) m.max_dd_pct = +(dd * 100).toFixed(2);
+  }
+  const out = [...months.values()].sort((a, b) => a.month.localeCompare(b.month));
+  for (const m of out) {
+    m.win_rate_pct = m.trades ? +((m.wins / m.trades) * 100).toFixed(1) : 0;
+    const pf = m.gross_loss > 0 ? m.gross_win / m.gross_loss : (m.gross_win > 0 ? Infinity : 0);
+    m.profit_factor = Number.isFinite(pf) ? +pf.toFixed(2) : null;   // null = ∞
+    m.pnl = +m.pnl.toFixed(2); m.gross_win = +m.gross_win.toFixed(2); m.gross_loss = +m.gross_loss.toFixed(2);
+  }
+  return out;
+}
+
+function printMonthly(monthly) {
+  if (!monthly || !monthly.length) return;
+  const line = "─".repeat(72);
+  console.log("\n" + line);
+  console.log("الأداء الشهري (حسب شهر الدخول):");
+  console.log("  الشهر      صفقات  رابحة  خاسرة  نسبة   صافي $       عامل  تراجع");
+  for (const m of monthly) {
+    const pf = m.profit_factor === null ? "∞" : String(m.profit_factor);
+    console.log(
+      "  " + m.month + "  " +
+      String(m.trades).padStart(5) + "  " +
+      String(m.wins).padStart(6) + "  " +
+      String(m.losses).padStart(6) + "  " +
+      (m.win_rate_pct.toFixed(0) + "%").padStart(4) + "  " +
+      ((m.pnl >= 0 ? "+" : "") + m.pnl.toFixed(2)).padStart(10) + "  " +
+      pf.padStart(6) + "  " +
+      (m.max_dd_pct.toFixed(1) + "%").padStart(6)
+    );
+  }
+  console.log(line);
+}
+
+// ═══════════════ Walk-Forward — استقرار الأداء عبر النوافذ الزمنية (v1.2.0) ═══════════════
+// الفترة تُقسَّم إلى نوافذ متتالية غير متداخلة، وكل نافذة تُختبَر بتشغيل مستقل كامل
+// (سياق مؤشرات وحالة صفقات جديدان) بعد شموع تسخين مسبوقة تُستبعد صفقاتها من الحساب.
+// الهدف: هل الأداء مستقر عبر الزمن أم محصور في فترة واحدة محظوظة؟
+function walkForward(bars, windows, warmupBars) {
+  const n = bars.length;
+  if (windows < 2 || n < 600) return null;
+  const slice = Math.floor(n / windows);
+  if (slice < 150) return null;
+  const results = [];
+  for (let k = 0; k < windows; k++) {
+    const startIdx = k * slice;
+    const endIdx = (k === windows - 1) ? n : startIdx + slice;
+    const winStart = Math.max(0, startIdx - warmupBars);
+    // نسخ مستقلة للشموع كي لا تتأثر بأي حقول يحسبها buildContext في نداء سابق
+    const windowBars = bars.slice(winStart, endIdx).map((b) => ({ ...b }));
+    let entry = null, note = null;
+    try {
+      const ctxW = EMP.buildContext(windowBars);
+      const resW = runBacktest(ctxW);
+      // صفقات نافذة الاختبار فقط (خارج شموع التسخين): الدخول ضمن [startIdx, endIdx)
+      entry = summarizeTrades(
+        resW.trades.filter((t) => t.entry_time >= bars[startIdx].t),
+        resW.equityCurve
+      );
+    } catch (e) { note = e.message; }
+    results.push({
+      window: k + 1,
+      from: fmt(bars[startIdx].t), to: fmt(bars[endIdx - 1].t),
+      bars: endIdx - winStart, warmup_bars: startIdx - winStart,
+      ...(entry || {}), ...(note ? { note } : {}),
+    });
+  }
+  const ok = results.filter((r) => r.pnl !== undefined);
+  const pnls = ok.map((r) => r.pnl);
+  const mean = pnls.length ? pnls.reduce((s, v) => s + v, 0) / pnls.length : 0;
+  const sd = pnls.length > 1
+    ? Math.sqrt(pnls.reduce((s, v) => s + (v - mean) * (v - mean), 0) / (pnls.length - 1)) : 0;
+  return {
+    windows, warmup_bars: warmupBars, results,
+    summary: {
+      tested_windows: ok.length,
+      skipped_windows: results.length - ok.length,
+      profitable_windows: pnls.filter((v) => v > 0).length,
+      total_pnl: +pnls.reduce((s, v) => s + v, 0).toFixed(2),
+      mean_pnl: +mean.toFixed(2),
+      std_pnl: +sd.toFixed(2),
+      worst_window_pnl: pnls.length ? +Math.min(...pnls).toFixed(2) : null,
+      best_window_pnl: pnls.length ? +Math.max(...pnls).toFixed(2) : null,
+    },
+  };
+}
+
+function printWF(wf) {
+  const line = "─".repeat(72);
+  console.log("\n" + line);
+  if (!wf) {
+    console.log("Walk-Forward: الفترة قصيرة على تقسيمها إلى نوافذ كافية — تخطٍ.");
+    console.log(line);
+    return;
+  }
+  console.log(`Walk-Forward — ${wf.windows} نوافذ متتالية، تسخين ${wf.warmup_bars} شمعة مستبعد صفقاته من كل نافذة:`);
+  console.log("  #   من            إلى           صفقات  نسبة   صافي $       عامل  تراجع");
+  for (const r of wf.results) {
+    if (r.note !== undefined) {
+      console.log(`  ${String(r.window).padStart(2)}  ${r.from.slice(0, 10)}  ${r.to.slice(0, 10)}  تخطٍ — ${r.note}`);
+      continue;
+    }
+    const pf = r.profit_factor === null ? "∞" : String(r.profit_factor);
+    console.log(
+      "  " + String(r.window).padStart(2) + "  " +
+      r.from.slice(0, 10) + "  " + r.to.slice(0, 10) + "  " +
+      String(r.trades).padStart(5) + "  " +
+      (r.win_rate_pct.toFixed(0) + "%").padStart(4) + "  " +
+      ((r.pnl >= 0 ? "+" : "") + r.pnl.toFixed(2)).padStart(10) + "  " +
+      pf.padStart(6) + "  " +
+      (r.max_dd_pct.toFixed(1) + "%").padStart(6)
+    );
+  }
+  const s = wf.summary;
+  const sign = (v) => (v >= 0 ? "+" : "") + v.toFixed(2);
+  console.log(`الاستقرار: نوافذ رابحة ${s.profitable_windows}/${s.tested_windows} | متوسط الربح $${sign(s.mean_pnl)} | انحراف معياري $${s.std_pnl.toFixed(2)} | أسوأ نافذة $${sign(s.worst_window_pnl)}`);
+  console.log(line);
+}
+
+// ═══════════════ Monte Carlo — توزيع النتائج المحتملة (v1.2.0) ═══════════════
+// إعادة سحب تسلسل الصفقات المحققة (bootstrap بالعائد) بعدد التكرارات — نفس
+// الصفقات بترتيب عشوائي مختلف — لقياس نطاق النتائج المحتملة واحتمالات التراجع
+// العميق بدل الاعتماد على الترتيب الزمني الوحيد الذي حدث فعلاً. البذرة ثابتة
+// افتراضياً لتبقى النتائج قابلة للتكرار حرفياً بين التشغيلات وCI.
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function percentile(sorted, p) {
+  if (!sorted.length) return 0;
+  const i = Math.min(sorted.length - 1, Math.max(0, Math.round((p / 100) * (sorted.length - 1))));
+  return sorted[i];
+}
+function monteCarlo(trades, iters, seed) {
+  if (trades.length < 5 || iters < 1) return null;
+  const pnls = trades.map((t) => t.realized);
+  const rnd = mulberry32(seed);
+  const finals = [], dds = [];
+  for (let it = 0; it < iters; it++) {
+    let pnlSum = 0, peak = CFG.INITIAL_CAPITAL, dd = 0;
+    for (let i = 0; i < pnls.length; i++) {
+      pnlSum += pnls[(rnd() * pnls.length) | 0];
+      const eq = CFG.INITIAL_CAPITAL + pnlSum;
+      if (eq > peak) peak = eq;
+      const d = (peak - eq) / peak;
+      if (d > dd) dd = d;
+    }
+    finals.push(pnlSum); dds.push(dd);
+  }
+  const finalsS = finals.slice().sort((a, b) => a - b);
+  const ddsS = dds.slice().sort((a, b) => a - b);
+  const P = (arr, p) => +percentile(arr, p).toFixed(2);
+  const D = (p) => +(percentile(ddsS, p) * 100).toFixed(2);
+  return {
+    iterations: iters, seed: seed, method: "bootstrap", trades_sample: pnls.length,
+    final_pnl: { p5: P(finalsS, 5), p25: P(finalsS, 25), p50: P(finalsS, 50), p75: P(finalsS, 75), p95: P(finalsS, 95) },
+    max_dd_pct: { p5: D(5), p50: D(50), p95: D(95) },
+    prob_profit_pct: +(finals.filter((v) => v > 0).length / iters * 100).toFixed(1),
+    prob_dd_gt_20_pct: +(dds.filter((v) => v > 0.20).length / iters * 100).toFixed(1),
+    prob_dd_gt_30_pct: +(dds.filter((v) => v > 0.30).length / iters * 100).toFixed(1),
+  };
+}
+function printMC(mc) {
+  const line = "─".repeat(72);
+  console.log("\n" + line);
+  if (!mc) {
+    console.log("Monte Carlo: صفقات أقل من 5 — العينة لا تكفي لإعادة السحب — تخطٍ.");
+    console.log(line);
+    return;
+  }
+  console.log(`Monte Carlo — ${mc.iterations} إعادة سحب لتسلسل ${mc.trades_sample} صفقة (بذرة ${mc.seed}):`);
+  const f = mc.final_pnl;
+  const money = (v) => (v >= 0 ? "+" : "") + "$" + v.toFixed(2);
+  console.log(`  الربح النهائي : P5 ${money(f.p5)} | P25 ${money(f.p25)} | وسيط ${money(f.p50)} | P75 ${money(f.p75)} | P95 ${money(f.p95)}`);
+  console.log(`  أقصى تراجع    : وسيط ${mc.max_dd_pct.p50.toFixed(1)}% | P95 ${mc.max_dd_pct.p95.toFixed(1)}%`);
+  console.log(`  الاحتمالات    : ربح نهائي ${mc.prob_profit_pct}% | تراجع >20%: ${mc.prob_dd_gt_20_pct}% | تراجع >30%: ${mc.prob_dd_gt_30_pct}%`);
+  console.log(line);
+}
+
+// ═══════════════ مخرجات JSON الكاملة (v1.2.0) ═══════════════
+// ملف واحد يلخص كل شيء: البيانات الوصفية، الملخص، الشهري، Walk-Forward،
+// Monte Carlo، وتفصيل كل صفقة — جاهز للأتمتة والتحليل البرمجي والأرشفة.
+function exportJson(res, ctx, wf, mc, monthly, file) {
+  const data = {
+    meta: {
+      symbol: SYMBOL, interval: "M15", data_source: "Bybit",
+      engine: "EMP UMD — مستخرجة من index.html وقت التشغيل",
+      version: RUNNER_VERSION,
+      generated_at: new Date().toISOString(),
+      period_from: new Date(ctx[0].t).toISOString(),
+      period_to: new Date(ctx[ctx.length - 1].t).toISOString(),
+      bars: ctx.length,
+      initial_capital: CFG.INITIAL_CAPITAL,
+      options: {
+        days: DAYS, csv: !!CSV_OUT,
+        wf_windows: WF_WINDOWS, wf_warmup: WF_WARMUP,
+        mc_iterations: MC_ITERS, mc_seed: MC_SEED, no_cache: NO_CACHE,
+      },
+    },
+    summary: { ...summarizeTrades(res.trades, res.equityCurve) },
+    monthly: monthly,
+    walk_forward: wf,
+    monte_carlo: mc,
+    trades: res.trades.map((t) => ({
+      sig_time: new Date(t.sig_time).toISOString(),
+      entry_time: new Date(t.entry_time).toISOString(),
+      long: t.long, grade: t.grade, setup: t.setup, regime: t.regime, score: t.score,
+      entry_style: t.entry_style,
+      entry: +t.entry.toFixed(2), size: t.size,
+      sl_init: +t.sl_init.toFixed(2), risk_dist: +t.risk_dist.toFixed(2),
+      exit_time: t.exit_time ? new Date(t.exit_time).toISOString() : null,
+      exit_reasons: t.exit_reasons.join("+"),
+      realized: +t.realized.toFixed(2), fees: +t.fees.toFixed(2),
+      bars_held: t.bars_held,
+      r: +(t.realized / (t.size * t.risk_dist)).toFixed(3),
+      month: new Date(t.entry_time).toISOString().slice(0, 7),
+    })),
+  };
+  data.summary.final_cash = +res.finalCash.toFixed(2);
+  data.summary.return_pct = +(((res.finalCash / CFG.INITIAL_CAPITAL) - 1) * 100).toFixed(2);
+  data.summary.signals = res.stats.signals;
+  data.summary.tp_fills = res.stats.tp_fills;
+  data.summary.exits = {
+    sl: res.trades.filter((t) => t.exit_reasons.some((r) => r.startsWith("SL"))).length,
+    time: res.stats.time_exits, stale: res.stats.stale_exits,
+    weekend: res.stats.weekend_exits, reverse: res.stats.reversals,
+  };
+  data.summary.blocked = {
+    session: res.stats.blocked_session, cooldown: res.stats.blocked_cooldown,
+    daily_stop: res.stats.blocked_daily_stop, limits: res.stats.blocked_limits,
+    sl_wide: res.stats.blocked_sl_wide, in_trade: res.stats.blocked_in_trade,
+    spike: res.stats.blocked_spike,
+  };
+  fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf-8");
+  console.log(`\nحُفظت النتائج الكاملة (JSON): ${file} — ${data.trades.length} صفقة | ${data.monthly.length} شهر`);
+}
+
 // ═══════════════════════════════════ التشغيل ════════════════════════════════
 (async () => {
-  console.log(`جلب ${DAYS} يوماً من شموع M15 (XAUUSDT — Bybit)...`);
+  console.log(`جلب ${DAYS} يوماً من شموع M15 (${SYMBOL} — Bybit)...`);
   const bars = await fetchKlines(DAYS);
   console.log(`الشموع المجلوبة: ${bars.length} | من ${fmt(bars[0].t)} إلى ${fmt(bars[bars.length - 1].t)}`);
 
@@ -769,9 +1085,22 @@ function exportCsv(res, file) {
   console.log("تشغيل الاختبار حدث-بحدث...");
   const res = runBacktest(ctx);
   report(res, ctx);
+
+  // ═══ تحليلات الباقة الثانية: شهري + Walk-Forward + Monte Carlo ═══
+  const monthly = monthlyBreakdown(res);
+  printMonthly(monthly);
+  let wf = null;
+  if (WF_WINDOWS >= 2) { wf = walkForward(bars, WF_WINDOWS, WF_WARMUP); printWF(wf); }
+  let mc = null;
+  if (MC_ITERS > 0) { mc = monteCarlo(res.trades, MC_ITERS, MC_SEED); printMC(mc); }
+
   if (CSV_OUT) {
     const out = path.resolve(CSV_OUT);
     exportCsv(res, out);
+  }
+  if (JSON_OUT) {
+    const out = path.resolve(JSON_OUT);
+    exportJson(res, ctx, wf, mc, monthly, out);
   }
 })().catch((e) => {
   console.error("خطأ:", e.message);
