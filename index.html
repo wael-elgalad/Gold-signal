@@ -34,12 +34,18 @@ header{display:flex;justify-content:space-between;align-items:center;gap:10px;pa
 .price{transition:color .25s}.price.up{color:var(--green)}.price.down{color:var(--red)}
 .live-tag{font-size:.7rem}.live-tag.on{color:var(--green)}.live-tag.warn{color:var(--gold)}
 .live-on{color:var(--green)}.live-warn{color:var(--gold)}
-.chart-bar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px;align-items:center}
-.chart-bar .sep{width:1px;height:18px;background:var(--line);margin:0 2px}
-.chart-btn{padding:4px 11px;font-size:.75rem}
-.chart-btn.on{background:var(--gold);color:#1a1305}
-#chartCanvas{width:100%;display:block;touch-action:pan-y;border-radius:8px;background:#0b111e}
-.chart-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:.72rem;color:var(--mut);margin-top:8px;line-height:1.7}
+.chart-bar{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px;align-items:center}
+.chart-bar .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
+.chart-btn{padding:5px 14px;font-size:.75rem;border-radius:999px;font-weight:600;
+transition:background .2s,color .2s,box-shadow .2s,transform .15s}
+.chart-btn:hover{background:#2f4066}
+.chart-btn:active{transform:scale(.96)}
+.chart-btn.on{background:linear-gradient(135deg,#f0c96a,var(--gold));color:#1a1305;
+box-shadow:0 0 12px rgba(227,182,75,.35);font-weight:800}
+#chartCanvas{width:100%;display:block;touch-action:pan-y;border-radius:12px;background:#0b111e;
+border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.03),0 4px 18px rgba(0,0,0,.25)}
+.chart-legend{display:flex;gap:8px;flex-wrap:wrap;font-size:.72rem;color:var(--mut);margin-top:10px;line-height:1.7}
+.chart-legend span{background:rgba(255,255,255,.045);border:1px solid var(--line);border-radius:999px;padding:3px 10px}
 .chart-legend i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-inline-end:5px;vertical-align:middle}
 .bar{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);
 border-radius:10px;padding:8px 12px;margin-bottom:14px;font-size:.85rem;flex-wrap:wrap}
@@ -60,24 +66,31 @@ table.state td{padding:7px 4px;border-bottom:1px solid var(--line);font-size:.9r
 table.state tr:last-child td{border-bottom:none}
 td.k{color:var(--mut);width:42%;white-space:nowrap}
 td.v{font-weight:600;text-align:left;direction:rtl}
-.decision{border-radius:12px;padding:18px;margin-bottom:14px;border:1px solid var(--line);background:var(--card)}
+.decision{border-radius:14px;padding:18px;margin-bottom:14px;border:1px solid var(--line);background:var(--card);
+position:relative;overflow:hidden;transition:border-color .3s,box-shadow .3s}
+.decision::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.08;
+background:radial-gradient(120% 90% at 100% 0,var(--gold) 0,transparent 55%)}
 .decision.wait{border-right:4px solid var(--mut)}
-.decision.buy{border-right:4px solid var(--green)}
-.decision.sell{border-right:4px solid var(--red)}
+.decision.buy{border-right:4px solid var(--green);box-shadow:0 0 22px rgba(46,204,143,.10);
+background:linear-gradient(180deg,rgba(46,204,143,.08),var(--card) 62%)}
+.decision.sell{border-right:4px solid var(--red);box-shadow:0 0 22px rgba(240,93,93,.10);
+background:linear-gradient(180deg,rgba(240,93,93,.08),var(--card) 62%)}
 .d-title{font-size:1.15rem;font-weight:800;margin-bottom:4px}
 .d-sub{color:var(--mut);font-size:.82rem}
 .d-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-.d-dir{font-size:1.2rem;font-weight:800}
-.decision.buy .d-dir{color:var(--green)}.decision.sell .d-dir{color:var(--red)}
+.d-dir{font-size:1.15rem;font-weight:800;border-radius:10px;padding:6px 14px;background:rgba(255,255,255,.05)}
+.decision.buy .d-dir{color:var(--green);background:rgba(46,204,143,.14);box-shadow:0 0 14px rgba(46,204,143,.18)}
+.decision.sell .d-dir{color:var(--red);background:rgba(240,93,93,.14);box-shadow:0 0 14px rgba(240,93,93,.18)}
 .grade{border-radius:7px;padding:2px 10px;font-weight:800;font-size:.9rem}
-.grade.aplus{background:var(--gold);color:#1a1305}.grade.gb{background:#26355a;color:var(--txt)}
+.grade.aplus{background:var(--gold);color:#1a1305;box-shadow:0 0 14px rgba(227,182,75,.40)}.grade.gb{background:#26355a;color:var(--txt)}
 .d-score{color:var(--mut);font-size:.85rem}.d-setup{color:var(--blue);font-size:.85rem;font-weight:600}
 .d-line{font-size:.9rem;margin:4px 0}
 .factors{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
 .f-row{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:.78rem}
 .f-name{width:110px;color:var(--mut);flex-shrink:0}
-.f-bar{flex:1;background:#0b111e;border-radius:5px;height:10px;overflow:hidden;direction:ltr}
-.f-fill{display:block;height:100%;background:linear-gradient(90deg,var(--gold-dim),var(--gold));border-radius:5px}
+.f-bar{flex:1;background:#0b111e;border:1px solid var(--line);border-radius:5px;height:11px;overflow:hidden;direction:ltr}
+.f-fill{display:block;height:100%;background:linear-gradient(90deg,var(--gold-dim),var(--gold));border-radius:5px;
+transition:width .6s cubic-bezier(.22,1,.36,1);box-shadow:0 0 8px rgba(227,182,75,.25)}
 .f-val{width:24px;text-align:left;color:var(--txt);font-weight:700;direction:ltr}
 .log{max-height:340px;overflow-y:auto}
 .log-row{display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid var(--line);
@@ -4090,7 +4103,8 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
 
   // ═══ الرسم البياني (Canvas بلا مكتبات): شموع M15 + المتوسطات + الهيكل + مستويات الإشارة/الصفقة + السعر اللحظي ═══
   const CHART_KEY = "emp_chart_v1";
-  const CH = { bg: "#0b111e", grid: "#1b2740", txt: "#93a0b5", up: "#2ecc8f", dn: "#f05d5d", gold: "#e3b64b",
+  const CH = { bg: "#0b111e", bg2: "#0e1628", grid: "rgba(147,160,181,0.10)", txt: "#93a0b5", up: "#2ecc8f", dn: "#f05d5d",
+    upA: "rgba(46,204,143,0.55)", dnA: "rgba(240,93,93,0.55)", gold: "#e3b64b",
     blue: "#4aa3e8", mut: "#6b7a94", white: "#e8ecf4", off: "rgba(255,255,255,0.045)" };
   const CH_FONT = '11px "Segoe UI",Tahoma,Arial,sans-serif';
   let chartPrefs = { n: 96, ema: 1, struct: 1 };
@@ -4211,20 +4225,23 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const Y = (p) => padT + (hi2 - p) / (hi2 - lo2) * ph;
     const inR = (p) => p >= lo2 && p <= hi2;
 
-    // خلفية + خارج الجلسة
-    g.fillStyle = CH.bg; g.fillRect(0, 0, W, H);
+    // خلفية متدرجة + خارج الجلسة
+    const bgGrad = g.createLinearGradient(0, 0, 0, H);
+    bgGrad.addColorStop(0, CH.bg2); bgGrad.addColorStop(1, CH.bg);
+    g.fillStyle = bgGrad; g.fillRect(0, 0, W, H);
     g.fillStyle = CH.off;
     for (let i = 0; i < N; i++) if (!EMP.signalSessionOk(data[i].t)) g.fillRect(X(i) - step / 2, padT, step, ph);
 
     // شبكة السعر
     const gs = chartNice((hi2 - lo2) / 6);
     g.font = CH_FONT; g.textAlign = "left"; g.textBaseline = "middle";
-    g.lineWidth = 1; g.strokeStyle = CH.grid; g.fillStyle = CH.txt; g.setLineDash([]);
+    g.lineWidth = 1; g.strokeStyle = CH.grid; g.fillStyle = CH.txt; g.setLineDash([4, 5]);
     for (let p = Math.ceil(lo2 / gs) * gs; p <= hi2; p += gs) {
       const y = Math.round(Y(p)) + 0.5;
       g.beginPath(); g.moveTo(padL, y); g.lineTo(padL + pw, y); g.stroke();
       g.fillText(gs >= 1 ? p.toFixed(0) : p.toFixed(2), padL + pw + 6, y);
     }
+    g.setLineDash([]);
     // شبكة الوقت (توقيت مصر) — الفاصل بحسب العرض المتاح
     let hs = 12;
     for (const h of [1, 2, 3, 4, 6, 12]) { if (step * 4 * h >= 58) { hs = h; break; } }
@@ -4251,9 +4268,10 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       g.fillText(L.lab, padL + 4, y - 3);
     }
 
-    // المتوسطات
-    const poly = (key, col, w, dash) => {
+    // المتوسطات (بتوهج نيون)
+    const poly = (key, col, w, dash, glow) => {
       g.strokeStyle = col; g.lineWidth = w; g.setLineDash(dash || []);
+      g.shadowBlur = glow ? 6 : 0; g.shadowColor = glow || "transparent";
       g.beginPath();
       let open = false;
       for (let i = 0; i < N; i++) {
@@ -4261,19 +4279,28 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         if (!(v > 0) || v < lo2 || v > hi2) { open = false; continue; }
         if (!open) { g.moveTo(X(i), Y(v)); open = true; } else g.lineTo(X(i), Y(v));
       }
-      g.stroke(); g.setLineDash([]);
+      g.stroke(); g.setLineDash([]); g.shadowBlur = 0;
     };
-    if (chartPrefs.ema) { poly("e200", CH.txt, 1, [4, 3]); poly("e50", CH.blue, 1.2); poly("e21", CH.gold, 1.2); }
+    if (chartPrefs.ema) { poly("e200", CH.txt, 1, [4, 3]); poly("e50", CH.blue, 1.3, null, CH.blue); poly("e21", CH.gold, 1.3, null, CH.gold); }
 
-    // الشموع
+    // الشموع: فتائل بشفافية + جسم بزوايا دائرية + توهج للشمعة الحية
     const bw = Math.max(1, Math.min(14, step * 0.66));
     for (let i = 0; i < N; i++) {
-      const c = data[i], x = X(i), col = c.c >= c.o ? CH.up : CH.dn;
-      g.globalAlpha = c.closed ? 1 : 0.7;
-      g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 1;
+      const c = data[i], x = X(i), up = c.c >= c.o, col = up ? CH.up : CH.dn;
+      g.globalAlpha = c.closed ? 1 : 0.72;
+      g.strokeStyle = up ? CH.upA : CH.dnA; g.lineWidth = 1;
       g.beginPath(); g.moveTo(x, Y(c.h)); g.lineTo(x, Y(c.l)); g.stroke();
       const y1 = Y(Math.max(c.o, c.c)), y2 = Y(Math.min(c.o, c.c));
-      g.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+      const bh = Math.max(1, y2 - y1);
+      if (i === N - 1) { g.shadowBlur = 7; g.shadowColor = col; }
+      g.fillStyle = col;
+      if (bw >= 3) {
+        const r = Math.min(2, bw / 2, bh / 2);
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x - bw / 2, y1, bw, bh, r); else g.rect(x - bw / 2, y1, bw, bh);
+        g.fill();
+      } else g.fillRect(x - bw / 2, y1, bw, bh);
+      g.shadowBlur = 0;
     }
     g.globalAlpha = 1;
 
@@ -4286,11 +4313,13 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         if (i === undefined) continue;
         const x = X(i), c = data[i];
         g.fillStyle = sg.long ? CH.up : CH.dn;
+        g.shadowBlur = 8; g.shadowColor = sg.long ? CH.up : CH.dn;
         g.beginPath();
         if (sg.long) { const y = Y(c.l) + 5; g.moveTo(x, y); g.lineTo(x - 5, y + 9); g.lineTo(x + 5, y + 9); }
         else { const y = Y(c.h) - 5; g.moveTo(x, y); g.lineTo(x - 5, y - 9); g.lineTo(x + 5, y - 9); }
         g.closePath(); g.fill();
       }
+      g.shadowBlur = 0;
     }
 
     // مستويات الإشارة/الصفقة + وسم السعر على المحور
@@ -4318,6 +4347,12 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       const col = liveP !== null ? CH.gold : CH.mut;
       g.strokeStyle = col; g.lineWidth = 1; g.setLineDash([1, 3]);
       g.beginPath(); g.moveTo(padL, Math.round(y) + 0.5); g.lineTo(padL + pw, Math.round(y) + 0.5); g.stroke(); g.setLineDash([]);
+      // نقطة سعر لحظي متوهجة عند حافة الرسم
+      if (liveP !== null) {
+        g.shadowBlur = 10; g.shadowColor = CH.gold; g.fillStyle = CH.gold;
+        g.beginPath(); g.arc(padL + pw - 5, Math.round(y) + 0.5, 3, 0, Math.PI * 2); g.fill();
+        g.shadowBlur = 0;
+      }
       tag(y, curP.toFixed(2), col, 1);
       g.fillStyle = col; g.font = "bold 10px " + CH_FONT.split(" ").slice(1).join(" ");
       g.textAlign = "right"; g.textBaseline = "alphabetic";
@@ -4329,7 +4364,10 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     for (let i = tags.length - 1; i >= 0; i--) { if (tags[i].y > maxY) tags[i].y = maxY; maxY = tags[i].y - 17; }
     for (const tg of tags) {
       g.globalAlpha = tg.alpha;
-      g.fillStyle = tg.bg; g.fillRect(padL + pw + 1, tg.y - 8, padR - 2, 16);
+      g.fillStyle = tg.bg;
+      g.beginPath();
+      if (g.roundRect) g.roundRect(padL + pw + 1, tg.y - 8, padR - 2, 16, 5); else g.rect(padL + pw + 1, tg.y - 8, padR - 2, 16);
+      g.fill();
       g.globalAlpha = 1;
       g.fillStyle = "#0b111e"; g.font = "bold " + CH_FONT; g.textAlign = "left"; g.textBaseline = "middle";
       g.fillText(tg.txt, padL + pw + 5, tg.y);
@@ -4339,6 +4377,8 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const hi_i = (chartHover >= 0 && chartHover < N) ? chartHover : N - 1;
     if (chartHover >= 0 && chartHover < N) {
       const x = Math.round(X(chartHover)) + 0.5;
+      g.fillStyle = "rgba(227,182,75,0.06)";
+      g.fillRect(X(chartHover) - step / 2, padT, step, ph);
       g.strokeStyle = CH.txt; g.lineWidth = 1; g.setLineDash([3, 3]);
       g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ph); g.stroke(); g.setLineDash([]);
     }
