@@ -1,0 +1,107 @@
+--- a/run_backtest.js
++++ b/run_backtest.js
+@@ -27,6 +27,9 @@
+      node run_backtest.js --wf 6 --mc 2000                     # التحكم في Walk-Forward وMonte Carlo
+      node run_backtest.js --no-wf --no-mc                      # تعطيل تحليلات الاستقرار
+      node run_backtest.js --no-cache              # تنزيل كامل بتجاوز الكاش المحلي
++     node run_backtest.js --no-trend-confirm      # تعطيل بوابة تأكيد الزخم (التحسين 7) لعزل أثرها
++     node run_backtest.js --no-spike-freeze       # تعطيل تجميد ما بعد انفجار التقلب (التحسين 8)
++     node run_backtest.js --no-be-atr             # تعطيل التعادل عند ربح 2×ATR (التحسين 9)
+    ═══════════════════════════════════════════════════════════════════════════ */
+ 
+ const fs = require("fs");
+@@ -111,7 +114,11 @@
+   BE_TRIGGER_TP: 1,                 // بعد TP1: وقف إلى التعادل
+   TRAIL_TRIGGER_TP: 2,              // بعد TP2: وقف متحرك
+   BE_OFFSET_ATR: 0.10,              // التعادل + هامش ATR صغير
++  BE_ATR_PROFIT: 2.0,               // التحسين 9: تعادل عند ربح غير محقق ≥ 2×ATR حتى دون لمس TP1 — يُلغى بـ 0
+   TRAIL_ATR_MULT: C.TRAIL_LIMIT_MAX_ATR,      // 1.5 ATR خلف الأفضل
++  // فلتر انفجار التقلب (التحسين 8): شمعة مداها > SPIKE_RANGE_ATR×ATR = تصفية/كنس سيولة — يُلغى بـ SPIKE_FREEZE_BARS: 0
++  SPIKE_RANGE_ATR: 3.0,             // عتبة شمعة الانفجار (مداها مقابل ATR14)
++  SPIKE_FREEZE_BARS: 4,             // تجميد إشارات جديدة لعدد شموع بعد الانفجار
+   // الخروج الزمني — مطابق أفق المعايرة ADAPT_HORIZON في المحرك
+   TIME_STOP_BARS: C.ADAPT_HORIZON,  // خروج سوقي بعد 8 شموع مهما كانت الحالة
+   STALE_BARS: 24,                   // بعد 6 ساعات: خروج "متقادم" إن كان الاتجاه عكسياً
+@@ -154,6 +161,17 @@
+   : Math.max(0, parseInt(argOpt("--mc", "1000"), 10) || 1000);
+ const MC_SEED = parseInt(argOpt("--mc-seed", "42"), 10) || 42;
+ 
++// أعلام الباقة الثالثة (v1.3.0) — لعزل أثر كل تحسين في الاختبار الرجعي:
++//   --no-trend-confirm : تعطيل بوابة تأكيد زخم الشراء الاتجاهي داخل المحرك (التحسين 7)
++//   --no-spike-freeze  : تعطيل تجميد الإشارات بعد شمعة انفجار التقلب (التحسين 8)
++//   --no-be-atr        : تعطيل التعادل عند ربح 2×ATR (التحسين 9)
++const NO_TREND_CONFIRM = argv.includes("--no-trend-confirm");
++const NO_SPIKE_FREEZE = argv.includes("--no-spike-freeze");
++const NO_BE_ATR = argv.includes("--no-be-atr");
++if (NO_TREND_CONFIRM) EMP.C.TREND_CONFIRM = false;
++if (NO_SPIKE_FREEZE) CFG.SPIKE_FREEZE_BARS = 0;
++if (NO_BE_ATR) CFG.BE_ATR_PROFIT = 0;
++
+ // رقم الإصدار من ملف VERSION (المصدر الوحيد للحقيقة) — يظهر في مخرجات JSON
+ function readVersion(dir) {
+   try { return fs.readFileSync(path.join(dir, "VERSION"), "utf-8").trim() || "dev"; }
+@@ -367,8 +385,10 @@
+   const equityCurve = [];
+   const dayPnl = {}, dayTrades = {}, weekTrades = {};
+   const lastLossDirBar = {}, lastExitBar = {};
++  let spikeUntil = -1;              // التحسين 8: تُجمَّد الإشارات الجديدة حتى هذا الفهرس بعد شمعة انفجار
+   const stats = {
+     signals: 0, blocked_session: 0, blocked_cooldown: 0, blocked_daily_stop: 0,
++    blocked_spike: 0,
+     blocked_limits: 0, blocked_sl_wide: 0, blocked_in_trade: 0, reversals: 0,
+     weekend_exits: 0, stale_exits: 0, time_exits: 0, be_moves: 0, trail_moves: 0,
+     tp_fills: [0, 0, 0, 0, 0], limit_placed: 0, limit_filled: 0, limit_expired: 0,
+@@ -404,6 +424,8 @@
+   }
+ 
+   function gatesOk(sig, i, hour, weekday, day, week) {
++    // التحسين 8: تجميد الإشارات الجديدة بعد شمعة انفجار التقلب — التصفية/كنس السيولة ينتج إشارات كاذبة
++    if (CFG.SPIKE_FREEZE_BARS > 0 && i <= spikeUntil) { stats.blocked_spike++; return false; }
+     const inSession = CFG.ENTRY_HOUR_START <= hour && hour <= CFG.ENTRY_HOUR_END && weekday <= 4;
+     const weekendBlock = CFG.NO_ENTRIES_WEEKEND &&
+       (weekday >= 5 || (weekday === 4 && hour >= CFG.FLAT_FRIDAY_HOUR));
+@@ -512,6 +534,12 @@
+     }
+     if (tr.long) tr.highest_close = Math.max(tr.highest_close, c[i]);
+     else tr.lowest_close = Math.min(tr.lowest_close, c[i]);
++    // التحسين 9: التعادل عند ربح غير محقق ≥ BE_ATR_PROFIT×ATR حتى دون لمس TP1 — يحمي الممتدات الكبيرة
++    // من انقلاب التصفية (الدليل: صفقة 2026-11-30 وصلت ~7×ATR ثم أُغلقت على وقف كامل بخسارة 1R)
++    if (CFG.BE_ATR_PROFIT > 0 && !tr.be_active) {
++      const unreal = tr.long ? (c[i] - tr.entry) : (tr.entry - c[i]);
++      if (unreal >= CFG.BE_ATR_PROFIT * atr[i]) { tr.be_active = true; stats.be_moves++; }
++    }
+     // نقل الوقف للتعادل
+     if (tr.be_active) {
+       const dir = tr.long ? 1 : -1;
+@@ -542,6 +570,14 @@
+     const day = dayKey(d);
+     const week = isoWeek(d);
+ 
++    // التحسين 8: رصد شمعة انفجار التقلب (مداها > SPIKE_RANGE_ATR×ATR) — تجميد الإشارات الجديدة
++    // لعدد SPIKE_FREEZE_BARS شموع. الشمعة من نوع تصفية/كنس سيولة وإشارتها غالباً كاذبة، والدليل
++    // شمعة 2026-12-01 01:15UTC (هبوط 29.5$ ≈ 5×ATR) ارتد فوراً وعكس الصفقات الرابحة.
++    if (CFG.SPIKE_FREEZE_BARS > 0 && i > 0 &&
++        (h[i - 1] - l[i - 1]) > CFG.SPIKE_RANGE_ATR * atr[i - 1]) {
++      spikeUntil = Math.max(spikeUntil, (i - 1) + CFG.SPIKE_FREEZE_BARS);
++    }
++
+     // ═══ (1) إغلاق نهاية الأسبوع عند الافتتاح ═══
+     if (state.trade !== null && weekday === 4 && hour >= CFG.FLAT_FRIDAY_HOUR) {
+       const tr = state.trade;
+@@ -703,7 +739,7 @@
+   console.log(`إشارات المولّد   : ${stats.signals} | دخول سوقي ${stats.market_entries} | تعبئة معلّق ${stats.limit_filled}/${stats.limit_placed}`);
+   console.log(`أهداف محققة      : TP1 ${stats.tp_fills[0]} | TP2 ${stats.tp_fills[1]} | TP3 ${stats.tp_fills[2]} | TP4 ${stats.tp_fills[3]} | TP5 ${stats.tp_fills[4]}`);
+   console.log(`مخارج            : وقف ${trades.filter((t) => t.exit_reasons.some((r) => r.startsWith("SL"))).length} | زمن ${stats.time_exits} | متقادم ${stats.stale_exits} | نهاية أسبوع ${stats.weekend_exits} | عكس ${stats.reversals}`);
+-  console.log(`مرفوضات البوابات : جلسة ${stats.blocked_session} | تبريد ${stats.blocked_cooldown} | وقف يومي ${stats.blocked_daily_stop} | حدود ${stats.blocked_limits} | وقف واسع/ضيق ${stats.blocked_sl_wide} | صفقة جارية ${stats.blocked_in_trade}`);
++  console.log(`مرفوضات البوابات : جلسة ${stats.blocked_session} | تبريد ${stats.blocked_cooldown} | وقف يومي ${stats.blocked_daily_stop} | حدود ${stats.blocked_limits} | وقف واسع/ضيق ${stats.blocked_sl_wide} | صفقة جارية ${stats.blocked_in_trade} | انفجار تقلب ${stats.blocked_spike}`);
+   console.log(`خانق المخاطرة    : تقليلات ${stats.throttle_reductions}`);
+   console.log(`حركات الوقف      : تعادل ${stats.be_moves} | تحريك ${stats.trail_moves}`);
+   console.log(line);
+@@ -1029,6 +1065,7 @@
+     session: res.stats.blocked_session, cooldown: res.stats.blocked_cooldown,
+     daily_stop: res.stats.blocked_daily_stop, limits: res.stats.blocked_limits,
+     sl_wide: res.stats.blocked_sl_wide, in_trade: res.stats.blocked_in_trade,
++    spike: res.stats.blocked_spike,
+   };
+   fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf-8");
+   console.log(`\nحُفظت النتائج الكاملة (JSON): ${file} — ${data.trades.length} صفقة | ${data.monthly.length} شهر`);
