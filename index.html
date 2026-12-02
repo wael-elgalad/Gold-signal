@@ -248,6 +248,25 @@ padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
 section.card,#decision{scroll-margin-top:60px}
 .fb-banner{background:rgba(240,93,93,.12);border:1px solid var(--red);color:var(--txt);border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:.85rem;line-height:1.7}
 .fb-banner b{color:var(--red)}
+/* ═══ استجابة الهاتف (≤640px) — إعادة تدفق الشبكات والجداول والأزرار ═══ */
+@media (max-width:640px){
+  body{padding:10px 10px 74px}
+  .wrap{max-width:100%}
+  .logo{font-size:1.2rem}
+  .audit-grid{grid-template-columns:repeat(2,1fr)} /* بطاقات KPI عمودان بدل ثلاثة */
+  .cat-grid{grid-template-columns:repeat(2,1fr)}   /* فئات الدرجات صفّان بدل صف واحد منضغط */
+  .bnav button{font-size:.68rem;padding:7px 1px}   /* سبعة تبويبات تتسع دون لفّ النص */
+  .chart-bar{gap:4px}
+  .audit-kpi{padding:8px 9px}
+  .decision{padding:12px}
+  .d-line{font-size:.8rem}
+  table{font-size:.72rem}
+  .notif-panel{width:94vw}
+}
+@media (max-width:380px){
+  .bnav button{font-size:.62rem}
+  .audit-grid{gap:6px}
+}
 </style>
 </head>
 <body>
@@ -4772,7 +4791,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       </tr>`).join("");
       const heads = ["الحالة", "n", "ربح خام", "منكمش بايزياً", "ΣR", "الثقة"].map((h) =>
         `<th style="text-align:right;padding:4px 6px;border-bottom:1px solid currentColor;opacity:.75">${h}</th>`).join("");
-      return `<div style="margin-top:8px"><b style="font-size:.8rem">${title}</b>
+      return `<div style="margin-top:8px;overflow-x:auto"><b style="font-size:.8rem">${title}</b>
         <table style="width:100%;border-collapse:collapse;font-size:.78rem"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
     };
     return `<div class="a-note" style="grid-column:1/-1"><b>تعلم حالة السوق (ظلي)</b> — يُحسب من سجل التدقيق، لا يدخل القرار (التفعيل بعد ≥100 صفقة مدققة).</div>` +
