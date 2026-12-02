@@ -3901,10 +3901,12 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     } catch (e) { /* */ }
     return t;
   }
+  // عرض نسبة السبريد: منزلة واحدة عادةً، ومنزلتان عندما يكون أضيق من المعتاد (×0.03 أوضح من ×0.0 الذي يُقرأ كعطل)
+  const spreadXTxt = (x) => (x >= 0.95 ? x.toFixed(1) : x.toFixed(2));
   function spreadWarnText(s) {
     const sp = spreadState();
     if (!sp || sp.lvl === "ok") return "";
-    return `\n⚠ السبريد الحي ${fmt2(sp.spread)}$ = ×${sp.x.toFixed(1)} من المعتاد (${fmt2(sp.ref)}$)${spreadExtra(sp, s)}`;
+    return `\n⚠ السبريد الحي ${fmt2(sp.spread)}$ = ×${spreadXTxt(sp.x)} من المعتاد (${fmt2(sp.ref)}$)${spreadExtra(sp, s)}`;
   }
   function spreadRender() {
     const tag = $("spreadTag"), line = $("spreadLine"), sp = spreadState();
@@ -3913,7 +3915,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       else if (!sp) { tag.textContent = "○ السبريد الحي: غير متاح"; tag.className = "lastbar live-tag"; }
       else {
         const bad = sp.lvl !== "ok";
-        tag.textContent = `${bad ? "⚠ " : "● "}السبريد ${fmt2(sp.spread)}$ (×${sp.x.toFixed(1)} من المعتاد ${fmt2(sp.ref)}$)`;
+        tag.textContent = `${bad ? "⚠ " : "● "}السبريد ${fmt2(sp.spread)}$ (×${spreadXTxt(sp.x)} من المعتاد ${fmt2(sp.ref)}$)`;
         tag.className = "lastbar live-tag " + (bad ? "warn" : "on");
       }
     }
@@ -3923,8 +3925,8 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       if (!sp) { line.textContent = "السبريد الحي: غير متاح الآن (لا حجب)"; line.style.color = ""; return; }
       const blocked = spreadCfg.mode === "block" && sp.lvl === "severe";
       line.style.color = blocked ? "#e5484d" : (sp.lvl === "ok" ? "" : "#e5a50a");
-      line.textContent = sp.lvl === "ok" ? `السبريد الحي ${fmt2(sp.spread)}$ (×${sp.x.toFixed(1)}) — طبيعي`
-        : `${blocked ? "⛔ التنبيه محجوب — لا تدخل الآن • " : "⚠ "}السبريد الحي ${fmt2(sp.spread)}$ = ×${sp.x.toFixed(1)} من المعتاد (${fmt2(sp.ref)}$)${spreadExtra(sp, s)}`;
+      line.textContent = sp.lvl === "ok" ? `السبريد الحي ${fmt2(sp.spread)}$ (×${spreadXTxt(sp.x)}) — طبيعي`
+        : `${blocked ? "⛔ التنبيه محجوب — لا تدخل الآن • " : "⚠ "}السبريد الحي ${fmt2(sp.spread)}$ = ×${spreadXTxt(sp.x)} من المعتاد (${fmt2(sp.ref)}$)${spreadExtra(sp, s)}`;
     }
   }
   setInterval(() => { try { spreadRender(); } catch (e) { /* */ } }, 3000);
@@ -4773,10 +4775,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       return `<div style="margin-top:8px"><b style="font-size:.8rem">${title}</b>
         <table style="width:100%;border-collapse:collapse;font-size:.78rem"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
     };
-    return `<div class="a-note" style="grid-column:1/-1"><b>تعلم حالة السوق (ظلي)</b> — ` +
-      `يُعاد حسابه تلقائياً من سجل التدقيق عند كل تحديث: ربحية كل حالة منكمشة بايزياً نحو المعدل العام ` +
-      `(${Math.round(100 * st.prior)}% على ${st.n} صفقة، قوة الانكماش K=${STATE_K}) لتفادي الاستنتاج من عينات صغيرة. ` +
-      `الأرقام استرشادية فقط ولا تمنع ولا تخفّض أي إشارة — تفعيل أي بوابة قرارية يؤجل حتى ≥100 صفقة مدققة ومراجعة موثقة.</div>` +
+    return `<div class="a-note" style="grid-column:1/-1"><b>تعلم حالة السوق (ظلي)</b> — يُحسب من سجل التدقيق، لا يدخل القرار (التفعيل بعد ≥100 صفقة مدققة).</div>` +
       tbl("حسب الاتجاه", st.dir) + tbl("حسب الإعداد", st.setup);
   }
 
@@ -4858,8 +4857,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
             <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right">${x.sl}</td>
             <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right">${x.wr === null ? "—" : x.wr + "%"}</td>
             <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right" class="${x.net === null ? "" : x.net > 0 ? "pos" : "neg"}">${x.net === null ? "—" : (x.net > 0 ? "+" : "") + fmt2(x.net) + "R"}</td>
-          </tr>`).join("")}</tbody></table>
-          <div class="a-note">قراءة الحكم: فئة ${dynT}–${dynT + 5} تحتاج نحو 30 نتيجة مفعّلة قبل حكم موثوق — قارن ربحيتها وصافيها بفئة ${dynT + 6}+ قبل أي تعديل جديد على العتبة. الصفقات المفتوحة الآن تُحتسب عند إغلاقها.</div></div>`
+          </tr>`).join("")}</tbody></table></div>`
       : "";
     // التحسين 3 — مقارنة الخطة السوقية البديلة مقابل الحد المعلق على نفس الإشارات
     const boRows = allRows.filter((r) => r.bo);
@@ -4874,15 +4872,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const mWin = mRes.filter((r) => r.rProxy > 0);
     const mNets = mRes.map((r) => (m1 ? m1.netR(r) : { rNet: null })).filter((x) => x.rNet !== null);
     const mAvgNet = mNets.length ? mNets.reduce((a2, x) => a2 + x.rNet, 0) / mNets.length : null;
-    const boHtml = boRows.length
-      ? `<div class="a-note" style="grid-column:1/-1">مقارنة الخطة البديلة السوقية (حجم ${Math.round(100 * (boRows[0].size_scale || 0.5))}%): ` +
-        `<b style="direction:ltr;display:inline-block">${boRows.length}</b> صفقة • ربحية <b style="direction:ltr;display:inline-block">${boRes.length ? Math.round(100 * boWin.length / boRes.length) + "%" : "—"}</b>` +
-        ` • متوسط صافي <b class="${boAvgNet === null ? "" : boAvgNet > 0 ? "pos" : "neg"}" style="direction:ltr;display:inline-block">${boAvgNet === null ? "—" : (boAvgNet > 0 ? "+" : "") + fmt2(boAvgNet) + "R"}</b>` +
-        ` — مقابل الحد المعلق لنفس الإشارات: امتلأ <b style="direction:ltr;display:inline-block">${mRes.length}</b> من <b style="direction:ltr;display:inline-block">${boMatched.length}</b>` +
-        ` (ربحية <b style="direction:ltr;display:inline-block">${mRes.length ? Math.round(100 * mWin.length / mRes.length) + "%" : "—"}</b>` +
-        ` • متوسط صافي <b class="${mAvgNet === null ? "" : mAvgNet > 0 ? "pos" : "neg"}" style="direction:ltr;display:inline-block">${mAvgNet === null ? "—" : (mAvgNet > 0 ? "+" : "") + fmt2(mAvgNet) + "R"}</b>)` +
-        ` — القياس يمتد تلقائياً مع كل دورة تدقيق.</div>`
-      : "";
+    const boHtml = ""; // أُخفي نص المقارنة من الواجهة بطلب المستخدم — التدقيق والحسابات تعمل كما هي (بوابة التحسين 3)
     // التحسين 4 — عرض العتبة الديناميكية: قياس الشريطين وقرار آخر دورة لكل جهة
     let dynHtml = "";
     if (dynOut && !dynOut.frozen) {
@@ -4913,7 +4903,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
           return `<div class="a-note" style="grid-column:1/-1">مسح العتبة الرجعي — آخر ${dynOut.bt.window || "—"} شمعة، أفق حسم ${dynOut.bt.horizon || "—"} شموع، ${dynOut.bt.cands || 0} مرشحاً: ${dynOut.bt.table.map((x) => `${x.T}:${x.n}/${x.rate === null || x.rate === undefined ? "—" : Math.round(100 * x.rate) + "%"}`).join(" • ")}. ${oosTxt}</div>`;
         })()
         : "";
-      dynHtml = dynLine("short", "الشورت") + dynLine("long", "الشراء") + btT;
+      dynHtml = ""; // أُخفي نصوص العتبة الديناميكية والمسح من الواجهة بطلب المستخدم — المنطق والقرار يعملان كما هما
     }
     const m1windows = rows.reduce((a, r) => a + (r.m1Bars || 0), 0);
     const m1amb = rows.reduce((a, r) => a + (r.ambMin || 0), 0);
