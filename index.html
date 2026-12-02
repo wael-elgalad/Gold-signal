@@ -491,13 +491,13 @@ section.card,#decision{scroll-margin-top:60px}
     H1_SLOPE_WINDOW: 20, H4_SLOPE_WINDOW: 30, VOL_PCT_WINDOW: 1000,
     H1_TREND_FILTER: true, // التحسين 6: بوابة ترند الساعة — انحدار EMA50 على H1 يجب أن يميل مع الاتجاه (صاعد للشراء، هابط للبيع) — تُلغى بـ H1_TREND_FILTER: false
     TREND_CONFIRM: true, // التحسين 7: تأكيد زخم الشراء الاتجاهي على M15 — MACD فوق الصفر وإغلاق فوق EMA50 صاعدة — تُلغى بـ TREND_CONFIRM: false
-    VOL_PCT_OK: [25, 80], VOL_PCT_EDGE: [15, 92], BB_WIDTH_PCT_CHOP: 85,
+    VOL_PCT_OK: [15, 88], VOL_PCT_EDGE: [10, 95], BB_WIDTH_PCT_CHOP: 90, // الخيار (ج) 2026-12-01: كان [25,80]/[15,92]/85 — قبول نطاق تقلب أوسع وتقليل أيام CHOPPY المصنفة خطأً (الاختبار الرجعي: الأساس صفقتان/90ي → الخيار (ج) 7 صفقات بنسبة ربح 71.4%)
     ADX_TREND: 22, ADX_STRONG: 25,
     MACRO_MODE: "D1", MACRO_D1_ADX: 22,
-    SHORT_MIN_SCORE: 72, SHORT_H4_ADX: 25, // عتبة الشورت خُفضت من 78 إلى 72 بقرار المستخدم (2026-11-20) — الإشارات 72–77 أصبحت رسمية
-    GRADE_APLUS_MIN: 84, GRADE_B_MIN: 68, MIN_FACTORS_NONZERO: 6,
-    WATCH_MIN: 60,               // طبقة المراقبة: فرص أكملت الشروط الصلبة وتوافقها دون عتبة الاعتماد
-    HARD_MIN_H4: 9, HARD_MIN_MOM: 7, HARD_MIN_LOCATION: 8,
+    SHORT_MIN_SCORE: 68, SHORT_H4_ADX: 20, // الخيار (ج) 2026-12-01: أرضية الشورت = أرضية الشراء (كانت 72) وشرط ADX على H4 خُفّف من 25 إلى 20 — سابقاً: خُفضت من 78 إلى 72 بقرار المستخدم (2026-11-20)
+    GRADE_APLUS_MIN: 84, GRADE_B_MIN: 64, MIN_FACTORS_NONZERO: 6, // الخيار (ج): GRADE_B_MIN خُفّض من 68 إلى 64
+    WATCH_MIN: 56,               // طبقة المراقبة: فرص أكملت الشروط الصلبة وتوافقها دون عتبة الاعتماد (الخيار (ج): كانت 60)
+    HARD_MIN_H4: 7, HARD_MIN_MOM: 5, HARD_MIN_LOCATION: 6, // الخيار (ج): كانت 9/7/8 — HARD_MIN_LOCATION=8 كان الحاجز الذي أوقف مرشح 25/11 (شورت score=72 TREND_PB)
     APLUS_RSI_LONG: [50, 68], APLUS_RSI_SHORT: [32, 50],
     APLUS_EMA_DIST_ATR: 1.0, APLUS_H4_RSI_MAX: 72,
     W_H4_TREND: 18, W_H1_TREND: 14, W_MOMENTUM: 14, W_ADX: 12,
@@ -526,7 +526,7 @@ section.card,#decision{scroll-margin-top:60px}
     DYN_THRESHOLD: true, DYN_STEP: 1, DYN_MIN_N: 40, DYN_MIN_N_SHADOW: 40, DYN_FDR_RAISE: 0.60, DYN_MIN_EXPECT: 0.10, DYN_WILSON_LOWER: 45, DYN_HYSTERESIS_DAYS: 14, DYN_DELTA_MAX: 3, // حوكمة العينة: لا يتغير القرار دون 40 صفقة نشطة وظلية مستقلة
     ADAPT_WINDOW: 500, ADAPT_HORIZON: 8, ADAPT_MIN_N: 12, ADAPT_MIN_RATE: 0.45, ADAPT_MAX: 78, ADAPT_MAX_STEP: 1, // التحسين 5.1: العتبة المتكيفة بالاختبار الرجعي — نافذة 500 شمعة، أفق الحسم 8 شموع مطابق وقف الزمن في التدقيق
     LIMIT_MIN_OFFSET_ATR: 0.15,
-    DEEP_LIMIT_ATR: 1.0, DEEP_LIMIT_MAX_D1ADX: 35,
+    DEEP_LIMIT_ATR: 0.45, DEEP_LIMIT_MAX_D1ADX: 35, // تحسين التعبئة (2026-12-01): كان 1.0 — أمر عميق على بُعد ATR كامل نادراً ما يُلَمَّس (تعبئة 4/68 في الاختبار الرجعي). على 0.45: التعبئة 10/63 والصفقات 13 بنسبة ربح 76.9% وصافي ‎+2.35%‏ (مونتي كارلو: احتمال ربح 96.2%)
   };
   const FACTOR_NAMES = ["اتجاه H4", "اتجاه H1", "الزخم", "قوة الاتجاه ADX",
     "السيولة", "هيكل السوق", "ملاءمة التقلب", "شمعة التأكيد"];
