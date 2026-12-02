@@ -4925,16 +4925,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         avgRnet === null ? "" : avgRnet > 0 ? "pos" : "neg") +
       kpi(avgBars === null ? "—" : avgBars, "متوسط الشموع حتى الخروج") +
       kpi(openN, "قيد التتبع الآن") +
-      `<div class="a-note" style="grid-column:1/-1">الإحصاءات الدائمة (تراكمية عبر كل الجلسات المحفوظة): ` +
-      (arch.n ? `<b style="direction:ltr;display:inline-block">${arch.n}</b> صفقة • ربحية <b style="direction:ltr;display:inline-block">${archWr}%</b>` +
-        ` (فاصل 95%: ${fmtCI(archCi)}) • متوسط صافي <b class="${archNet > 0 ? "pos" : "neg"}" style="direction:ltr;display:inline-block">${(archNet > 0 ? "+" : "") + fmt2(archNet)}R</b>` +
-        ` — آخر تحديث ${fmtCairo(arch.updatedAt)}.</div>`
-        : "لا صفقات مكتملة محفوظة بعد — تتراكم تلقائياً مع كل دورة تدقيق وتتجاوز نافذة 90 يوماً.</div>") +
-      `<div class="a-note" style="grid-column:1/-1">دقة التدقيق: ` +
-      (m1windows
-        ? `${m1windows} لمسة غامضة حُسمت بدقائق 1m من Bybit${m1amb ? ` — بقي ${m1amb} قرار «الوقف أولاً» داخل دقيقة واحدة (أدق حد ممكن دون Tick)` : ""}`
-        : `لا لمسات غامضة في الفترة الحالية — عند تلاقي الوقف والهدف في شمعة M15 واحدة يُحسم الترتيب بدقائق 1m تلقائياً`) + `.</div>` +
-      sessionSplitNote + bandsHtml + boHtml + dynHtml + stateHtmlBlock();
+      bandsHtml + dynHtml + stateHtmlBlock(); // أُخفت السطور النثرية (الإحصاءات الدائمة، دقة التدقيق، بوابة الجلسة) بطلب المستخدم — البيانات تبقى متراكمة في سجل التدقيق
     if (drift) {
       const nR = resolved.length, ciR = (m1 && nR) ? m1.wilson(wins.length, nR) : null;
       const refW = BACKTEST_REF.winRate;
