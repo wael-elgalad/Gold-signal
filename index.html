@@ -321,6 +321,26 @@ section.card,#decision{scroll-margin-top:60px}
     <div class="d-title">جارٍ الحساب…</div>
   </div>
 
+  <section class="card" id="rvCard">
+    <h2>محرك الانعكاس — Reversal &amp; Reclaim <span id="rvStateChip" class="perm-chip" style="margin-inline-start:6px">—</span></h2>
+    <div id="rvBody" class="a-note">بانتظار أول تحديث…</div>
+    <div id="rvLog" class="watch" style="margin-top:8px"></div>
+    <details class="tg-form" style="margin-top:8px">
+      <summary>إعدادات محرك الانعكاس (قابلة للتعديل)</summary>
+      <div class="tg-row"><label style="font-size:.78rem"><input type="checkbox" id="rvOn"> تفعيل المحرك</label>
+        <label style="font-size:.78rem"><input type="checkbox" id="rvBuyOn"> شراء انعكاسي</label>
+        <label style="font-size:.78rem"><input type="checkbox" id="rvSellOn"> بيع انعكاسي</label>
+        <label style="font-size:.78rem"><input type="checkbox" id="rvReclaimOn"> مسار الاستعادة Reclaim</label></div>
+      <div class="tg-row"><label style="font-size:.78rem">عتبة القبول</label><input id="rvScoreMin" type="number" min="50" max="95" step="1" style="max-width:70px;flex:none">
+        <label style="font-size:.78rem">حد المراقبة</label><input id="rvWatchMin" type="number" min="40" max="90" step="1" style="max-width:70px;flex:none">
+        <label style="font-size:.78rem">هامش الوقف ×ATR</label><input id="rvBuf" type="number" min="0.05" max="0.5" step="0.05" style="max-width:70px;flex:none"></div>
+      <div class="tg-row"><label style="font-size:.78rem">مخاطرة الانعكاس %</label><input id="rvRisk" type="number" min="0.1" max="1" step="0.05" style="max-width:70px;flex:none">
+        <label style="font-size:.78rem">أقصى ابتعاد ×ATR</label><input id="rvDist" type="number" min="0.5" max="2.5" step="0.1" style="max-width:70px;flex:none">
+        <button id="rvSave">حفظ</button></div>
+      <div class="a-note">الاتجاه الأكبر (H1/D1) يعدّل حجم المخاطرة فقط ولا يمنع الصفقة: متوافق = 100% من النسبة، محايد = 70%، معاكس = 50%. الشروط الإلزامية (اصطياد سيولة + كسر هيكل بعده بإغلاق الجسم + خطة وقف من مدى الاصطياد + مساحة ≥ 1.5R + مضاد ملاحقة) لا يمكن تعويضها بدرجة عالية. القيم الافتراضية هي قيم الاختبار الرجعي V2 — عدّلها بحذر. <b>تنبيه صادق من الاختبار (31 يوماً، 2/12/2026):</b> مسار الانعكاس لم يثبت أفضلية صافية بعد التكاليف على نافذة الاختبار (12 صفقة، صافي −134$) بينما مسار الاتجاه بقي رابحاً (+113$) — يُنصح بمعاملة إشارات الانعكاس كمراقبة لأسبوعين على الأقل وتتبع بطاقة الأداء قبل رفع مخاطرتها، وعزل المسارات في الاختبار بأعلام <code>--no-reversal/--no-reclaim/--no-trend</code>.</div>
+    </details>
+  </section>
+
   <section class="card" id="chartCard" style="display:none">
     <h2>الرسم البياني — M15 <span class="a-note" style="font-weight:400">(الأوقات بتوقيت مصر)</span></h2>
     <div class="chart-bar">
@@ -546,13 +566,45 @@ section.card,#decision{scroll-margin-top:60px}
     ADAPT_WINDOW: 500, ADAPT_HORIZON: 8, ADAPT_MIN_N: 12, ADAPT_MIN_RATE: 0.45, ADAPT_MAX: 78, ADAPT_MAX_STEP: 1, // التحسين 5.1: العتبة المتكيفة بالاختبار الرجعي — نافذة 500 شمعة، أفق الحسم 8 شموع مطابق وقف الزمن في التدقيق
     LIMIT_MIN_OFFSET_ATR: 0.15,
     DEEP_LIMIT_ATR: 0.45, DEEP_LIMIT_MAX_D1ADX: 35, // تحسين التعبئة (2026-12-01): كان 1.0 — أمر عميق على بُعد ATR كامل نادراً ما يُلَمَّس (تعبئة 4/68 في الاختبار الرجعي). على 0.45: التعبئة 10/63 والصفقات 13 بنسبة ربح 76.9% وصافي ‎+2.35%‏ (مونتي كارلو: احتمال ربح 96.2%)
+    // ═══ V2.0 — محرك الانعكاس المستقل (Reversal & Reclaim Engine) ═══
+    // مسار قرار مستقل عن evaluateSignal: الاتجاه الأكبر (H1/H4/D1) عامل تعديل حجم
+    // المخاطرة فقط وليس مانعاً. الشروط الإلزامية (Sweep+MSS+خطة سليمة) لا تعوضها الدرجة.
+    RV_ENABLED: true,            // المفتاح العام — يُلغى بـ false لإيقاف المسارين معاً
+    RV_BUY_ENABLED: true, RV_SELL_ENABLED: true,   // تشغيل كل اتجاه مستقل
+    RV_RECLAIM_ENABLED: true,    // مسار Reclaim المستقل (استعادة مستوى مكسور)
+    RV_SCORE_MIN: 70,            // قبول الصفقة الرسمية (من 100)
+    RV_WATCH_MIN: 60,            // 60–69 = مراقبة فقط دون صفقة رسمية
+    RV_SWEEP_LOOKBACK: 16,       // صلاحية الاصطياد لمسار الانعكاس (4 ساعات) — الاتجاهي يستخدم 3
+    RV_MSS_LOOKBACK: 8,          // أقصى عمر كسر الهيكل (CHoCH/BOS) بعد الاصطياد
+    RV_SL_BUFFER_ATR: 0.20,      // هامش الوقف خلف مدى الاصطياد — يُختبر على 0.10/0.20/0.30
+    RV_ROOM_MIN_R: 1.5,          // الحد الأدنى للمساحة إلى أقرب مستوى معاكس (RR بعد التكاليف ≥ 1.5R)
+    RV_MAX_DIST_ATR: 1.2,        // مضاد الملاحقة: أقصى ابتعاد عن مستوى الدخول الهيكلي (نفس SWEEP_MAX_EXTEND_ATR)
+    RV_RECLAIM_LOOKBACK: 6,      // صلاحية إشارة الاستعادة (شموع)
+    RV_RECLAIM_CLOSE_POS: 0.55,  // موضع الإغلاق الأدنى لإثبات الاستعادة (نسبة المدى)
+    RV_RECLAIM_MAX_WAIT: 3,      // أقصى انتظار بين لمس المستوى وإغلاق الاستعادة
+    RV_RECLAIM_POOL_MIN_AGE: 0,  // عمر التجمع الأدنى لتتبع الاستعادة — 0 لأن قاع الانعكاس نفسه
+                                 // يتأكد بشمعتين فقط ثم يُلمس فوراً (بوابة 12 شمعة كانت تفوّت قيعان V)
+    RV_RISK_PCT: 0.005,          // مخاطرة الانعكاس الأساسية (0.50% من Equity) — تُضرب بمضاعف الاتجاه الأكبر
+    RV_REARM_BARS: 16,           // إعادة تسليح مستوى الاصطياد بعد صفقة (4 ساعات) — صفقة واحدة لكل مستوى
   };
   const FACTOR_NAMES = ["اتجاه H4", "اتجاه H1", "الزخم", "قوة الاتجاه ADX",
     "السيولة", "هيكل السوق", "ملاءمة التقلب", "شمعة التأكيد"];
   const REGIME_AR = { TREND_UP: "اتجاه صاعد", TREND_DOWN: "اتجاه هابط", RANGING: "عرضي",
     CHOPPY: "متذبذب خطر", QUIET: "هادئ", WARMUP: "إحماء" };
   const SETUP_AR = { LIQ_SWEEP: "اصطياد سيولة", BOS_CONT: "استمرارية كسر الهيكل",
-    DEMAND_PB: "ارتداد منطقة طلب", SUPPLY_PB: "ارتداد منطقة عرض", TREND_PB: "ارتداد اتجاهي" };
+    DEMAND_PB: "ارتداد منطقة طلب", SUPPLY_PB: "ارتداد منطقة عرض", TREND_PB: "ارتداد اتجاهي",
+    RV_BUY: "انعكاس شرائي (Sweep+MSS)", RV_SELL: "انعكاس بيعي (Sweep+MSS)",
+    RECLAIM_BUY: "استعادة دعم مكسور", RECLAIM_SELL: "استعادة مقاومة مكسورة" };
+  // أسباب رفض محرك الانعكاس — مرتبطة بالشرط الفعلي الذي فشل (عرض داخلي وواجهة)
+  const RV_REJECT_AR = { disabled: "المحرك معطّل من الإعدادات", warmup: "إحماء — مؤشرات الإطار غير مكتملة",
+    no_sweep: "لا اصطياد سيولة صالح (No Liquidity Sweep)", no_mss: "لا كسر هيكل CHoCH/BOS بعد الاصطياد",
+    mss_before_sweep: "كسر الهيكل سبق الاصطياد — الترتيب الزمني مكسور",
+    sweep_invalidated: "الاستعادة فشلت — الإغلاق عاد خلف مستوى الاصطياد",
+    entry_far: "الدخول بعيد عن مستوى الإعداد (Entry Too Far)",
+    sl_cap: "الوقف أوسع من الحد (Stop Loss Too Wide)", cost: "التكاليف تلتهم وقفاً ضيقاً",
+    room: "المساحة لا تحقق 1.5R (Risk/Reward Below Minimum)",
+    duplicate: "إعداد مكرر لنفس المستوى (Duplicate Setup)",
+    score_low: "الدرجة دون عتبة القبول", news: "نافذة خبر عالي التأثير", cooldown: "تبريد بعد وقف نفس الإعداد" };
 
   const nan = NaN;
   const isN = (v) => (typeof v !== "number" || Number.isNaN(v));
@@ -769,16 +821,19 @@ section.card,#decision{scroll-margin-top:60px}
       };
       return r;
     });
+    // V2.0: القمم/القيعان المحورية تُحسب للأطارين H1 وH4 (كانت H4 فقط) — يحتاجها
+    // محرك الانعكاس لتقييم جودة مستوى الاصطياد (H1/H4 Support/Resistance)؛ مُزاحة
+    // بـ PIVOT_RIGHT نفسها فلا تسريب مستقبل، ولا تقرأها عوامل الاتجاه إطلاقاً.
+    const ph = pivotHighs(high, C.PIVOT_LEFT, C.PIVOT_RIGHT);
+    const pl = pivotLows(low, C.PIVOT_LEFT, C.PIVOT_RIGHT);
+    for (let i = 0; i < out.length; i++) {
+      out[i].ph = i >= C.PIVOT_RIGHT ? ph[i - C.PIVOT_RIGHT] : nan;   // .shift(RIGHT)
+      out[i].pl = i >= C.PIVOT_RIGHT ? pl[i - C.PIVOT_RIGHT] : nan;
+    }
     if (isH4) {
       for (let i = 0; i < out.length; i++) {
         out[i].ema200_slope_h4 = i >= C.H4_SLOPE_WINDOW ? out[i].ema200 - ema200[i - C.H4_SLOPE_WINDOW] : nan;
         out[i].ema200_slope_h4s = i >= C.H4_SLOPE_WINDOW * 2 ? out[i].ema200 - ema200[i - C.H4_SLOPE_WINDOW * 2] : nan;
-      }
-      const ph = pivotHighs(high, C.PIVOT_LEFT, C.PIVOT_RIGHT);
-      const pl = pivotLows(low, C.PIVOT_LEFT, C.PIVOT_RIGHT);
-      for (let i = 0; i < out.length; i++) {
-        out[i].ph = i >= C.PIVOT_RIGHT ? ph[i - C.PIVOT_RIGHT] : nan;   // .shift(RIGHT)
-        out[i].pl = i >= C.PIVOT_RIGHT ? pl[i - C.PIVOT_RIGHT] : nan;
       }
     }
     return out;
@@ -809,6 +864,10 @@ section.card,#decision{scroll-margin-top:60px}
     const chochDir = new Array(n).fill(0), chochAgo = new Array(n).fill(nan);
     const hlIntact = new Array(n).fill(false), lhIntact = new Array(n).fill(false);
     const lastPvLow = new Array(n).fill(nan), lastPvHigh = new Array(n).fill(nan);
+    // V2.0: مستويات الاستعادة (Reclaim) — لمس مستوى تجمع بلا عمق اصطياد إلزامي ثم إغلاق عائد خلفه.
+    // مسار مستقل لا يستهلك التجمع (بدون splice) حتى يتاح للاصطياد العميق أيضاً على نفس المستوى.
+    const reclaimBuy = new Array(n).fill(nan), reclaimBuyExt = new Array(n).fill(nan), reclaimBuyLvl = new Array(n).fill(nan);
+    const reclaimSell = new Array(n).fill(nan), reclaimSellExt = new Array(n).fill(nan), reclaimSellLvl = new Array(n).fill(nan);
 
     // pivots داخل هذا الملف: ph و pl كلاهما مزاحان بمقدار PIVOT_RIGHT (لا تسريب من المستقبل)
     const phRaw = pivotHighs(rows.map((r) => r.high), C.PIVOT_LEFT, C.PIVOT_RIGHT);
@@ -824,6 +883,7 @@ section.card,#decision{scroll-margin-top:60px}
     let refHigh = nan, refLow = nan, refHighBar = -1e9, refLowBar = -1e9;
     let prevRefLow = nan, prevRefHigh = nan;
     let curBosDir = 0, curBosI = -1e9, curChochDir = 0, curChochI = -1e9;
+    let softLow = null, softHigh = null, lastReclaimBuy = null, lastReclaimSell = null;
 
     for (let i = 0; i < n; i++) {
       const a = rows[i].atr;
@@ -877,6 +937,25 @@ section.card,#decision{scroll-margin-top:60px}
         }
       }
 
+      // V2.0 — تتبع الاستعادة على القيعان (بعد كتلة الاصطياد العميق حتى تتقدم عليه في نفس الشمعة):
+      // لمس l تحت مستوى تجمع قيعان (أي عمق) ثم إغلاق عائد فوقه بموضع ≥ RV_RECLAIM_CLOSE_POS.
+      if (softLow !== null) {
+        softLow.ext = Math.min(softLow.ext, l);
+        if (c > softLow.level && closePosUp >= C.RV_RECLAIM_CLOSE_POS) {
+          lastReclaimBuy = { ext: softLow.ext, lvl: softLow.level, confirm_i: i };
+          softLow = null;
+        } else if (i - softLow.born > C.RV_RECLAIM_MAX_WAIT) softLow = null;
+      } else {
+        // V2.0: يُختار الأحدث بين التجمعات الملموسة — المستوى المحلي الأقرب هو الذي
+        // يُكنس فعلاً عند القاع/القمة، وأقدمها يظلل الأحدث لو توقفنا عند أول تطابق
+        let pickLow = null;
+        for (const p of poolsLow) {
+          if (i - p.born < C.RV_RECLAIM_POOL_MIN_AGE) continue;
+          if (l < p.level && (pickLow === null || p.born > pickLow.born)) pickLow = p;
+        }
+        if (pickLow) softLow = { level: pickLow.level, ext: l, born: i };
+      }
+
       const closePosDn = rng > 0 ? (h - c) / rng : 0.0;
       if (sweepingHigh !== null) {
         sweepingHigh.ext = Math.max(sweepingHigh.ext, h);
@@ -899,6 +978,22 @@ section.card,#decision{scroll-margin-top:60px}
             break;
           }
         }
+      }
+
+      // V2.0 — تتبع الاستعادة على القمم (مرآة القيعان)
+      if (softHigh !== null) {
+        softHigh.ext = Math.max(softHigh.ext, h);
+        if (c < softHigh.level && closePosDn >= C.RV_RECLAIM_CLOSE_POS) {
+          lastReclaimSell = { ext: softHigh.ext, lvl: softHigh.level, confirm_i: i };
+          softHigh = null;
+        } else if (i - softHigh.born > C.RV_RECLAIM_MAX_WAIT) softHigh = null;
+      } else {
+        let pickHigh = null;
+        for (const p of poolsHigh) {
+          if (i - p.born < C.RV_RECLAIM_POOL_MIN_AGE) continue;
+          if (h > p.level && (pickHigh === null || p.born > pickHigh.born)) pickHigh = p;
+        }
+        if (pickHigh) softHigh = { level: pickHigh.level, ext: h, born: i };
       }
 
       inDemand[i] = zonesDemand.slice(-6).some((z) => z.lo <= c && c <= z.hi);
@@ -924,6 +1019,14 @@ section.card,#decision{scroll-margin-top:60px}
         sweepBuy[i] = i - lastBuySweep.confirm_i;
         sweepBuyExt[i] = lastBuySweep.ext; sweepBuyLvl[i] = lastBuySweep.lvl;
       }
+      if (lastReclaimBuy !== null) {
+        reclaimBuy[i] = i - lastReclaimBuy.confirm_i;
+        reclaimBuyExt[i] = lastReclaimBuy.ext; reclaimBuyLvl[i] = lastReclaimBuy.lvl;
+      }
+      if (lastReclaimSell !== null) {
+        reclaimSell[i] = i - lastReclaimSell.confirm_i;
+        reclaimSellExt[i] = lastReclaimSell.ext; reclaimSellLvl[i] = lastReclaimSell.lvl;
+      }
       if (isN(lastPvLow[i])) lastPvLow[i] = isN(refLow) ? nan : refLow;
       if (isN(lastPvHigh[i])) lastPvHigh[i] = isN(refHigh) ? nan : refHigh;
     }
@@ -937,6 +1040,8 @@ section.card,#decision{scroll-margin-top:60px}
       r.choch_dir = chochDir[i]; r.choch_ago = chochAgo[i];
       r.hl_intact = hlIntact[i]; r.lh_intact = lhIntact[i];
       r.last_pv_low = lastPvLow[i]; r.last_pv_high = lastPvHigh[i];
+      r.reclaim_buy = reclaimBuy[i]; r.reclaim_buy_ext = reclaimBuyExt[i]; r.reclaim_buy_lvl = reclaimBuyLvl[i];
+      r.reclaim_sell = reclaimSell[i]; r.reclaim_sell_ext = reclaimSellExt[i]; r.reclaim_sell_lvl = reclaimSellLvl[i];
     }
     return rows;
   }
@@ -991,7 +1096,7 @@ section.card,#decision{scroll-margin-top:60px}
 
     const h1 = buildHtf(clean, 3600000, 3600000, false);
     const h4 = buildHtf(clean, 14400000, 14400000, true);
-    const m1 = mapHtf(h1, clean, ["close", "ema21", "ema50", "ema200", "rsi", "adx", "pdi", "mdi", "atr", "ema200_slope", "ema50_slope"], "h1_");
+    const m1 = mapHtf(h1, clean, ["close", "ema21", "ema50", "ema200", "rsi", "adx", "pdi", "mdi", "atr", "ema200_slope", "ema50_slope", "ph", "pl"], "h1_");
     const m4 = mapHtf(h4, clean, ["close", "ema50", "ema200", "rsi", "atr", "ph", "pl", "ema200_slope_h4", "ema200_slope_h4s", "adx"], "h4_");
     for (let i = 0; i < n; i++) Object.assign(rows[i], m1[i], m4[i]);
 
@@ -1004,8 +1109,11 @@ section.card,#decision{scroll-margin-top:60px}
     const d1 = d1Bars.map((b, i) => ({
       t: b.t, closeTime: b.t + 86400000, close: b.c,
       ema20: dEma20[i], ema50: dEma50[i], adx: dDm.adx[i],
+      // V2.0: قمة/قاع اليوم الكامل — الأسماء صغيرة لأن mapHtf يركّب المفتاح كما هو (d1_dayhigh)
+      // ولا يحوّل snake_case. mapHtf يمرّر آخر يوم مكتمل فقط = «أمس» نسبياً لكل شمعة M15.
+      dayhigh: b.h, daylow: b.l,
     }));
-    const mD1 = mapHtf(d1, clean, ["close", "ema20", "ema50", "adx"], "d1_");
+    const mD1 = mapHtf(d1, clean, ["close", "ema20", "ema50", "adx", "dayhigh", "daylow"], "d1_");
     for (let i = 0; i < n; i++) Object.assign(rows[i], mD1[i]);
 
     for (const r of rows) {
@@ -1330,6 +1438,473 @@ section.card,#decision{scroll-margin-top:60px}
     if (isFinite(room) && room / dist < C.ROOM_MIN_R) { planReject = "room"; return null; } // لا مساحة كافية قبل أقرب مستوى معاكس
     return { sl, dist, tps: planTargets(regime, a, dist, room), style, limit, limitKind,
       roomR: isFinite(room) ? room / dist : null, costPct, fastAtr: af > a ? af : null };
+  }
+
+  // ═════════════ V2.0 — محرك الانعكاس المستقل (Reversal & Reclaim Engine) ═════════════
+  // مساران مستقلان تماماً عن evaluateSignal (الاتجاهي): لا يُشترط تحول D1/H4/ميل EMA50-H1
+  // قبل قبول الانعكاس — الاتجاه الأكبر عامل تعديل حجم المخاطرة فقط. البنية التحتية
+  // (Sweep/BOS/CHoCH/Pivots) هي مُخرَجات مرور السيولة القائم نفسه — بلا تسريب مستقبل.
+
+  // قاع/قمة جلسة اليوم (UTC) من الشموع المغلقة حتى شمعة i — لا تُعتمد قبل 8 شموع
+  function rvSessionExtremes(ctx, i) {
+    const day = new Date(ctx[i].t).toISOString().slice(0, 10);
+    let lo = Infinity, hi = -Infinity, cnt = 0;
+    for (let j = i; j >= 0; j--) {
+      if (new Date(ctx[j].t).toISOString().slice(0, 10) !== day) break;
+      if (ctx[j].low < lo) lo = ctx[j].low;
+      if (ctx[j].high > hi) hi = ctx[j].high;
+      cnt++;
+    }
+    return cnt >= 8 ? { lo, hi } : null;
+  }
+
+  function rvNear(v, px, tol) { return !isN(v) && Math.abs(v - px) <= tol; }
+
+  // مساحة الحركة لمسار الانعكاس: إلى أقرب مستوى هيكلي H1/H4/يومي فقط — لا محاور M15 دقيقة
+  // (في قيعان/قمم الانعكاس المحاور الصغيرة متكدسة وتضغط المساحة ظلماً؛ المطلب الهيكلي
+  // في المواصفة هو H1/H4 Support/Resistance)
+  function rvRoomToLevel(row, long, px) {
+    const cands = long
+      ? [row.h4_ph, row.h1_ph, row.d1_dayhigh]
+      : [row.h4_pl, row.h1_pl, row.d1_daylow];
+    let best = Infinity;
+    for (const v of cands) {
+      if (isN(v)) continue;
+      const d = long ? v - px : px - v;
+      if (d > 0 && d < best) best = d;
+    }
+    return best;
+  }
+
+  // جودة مستوى الاصطياد/الاستعادة: 15 = H4 أو اليوم السابق أو الجلسة أو قيعان/قمم متساوية،
+  // 9 = H1 محوري، 7 = M15 فقط — المستوى الأقوى يرفع الدرجة ولا يغلق الباب (الإلزامي هو الاصطياد نفسه)
+  function rvLevelScore(row, long, lvl, a) {
+    const h4Tol = 0.5 * (isN(row.h4_atr) ? a : row.h4_atr);
+    const ses = rvSessionExtremesCached;   // {lo, hi} ليوم UTC الحالي — مشتركة بين الاتجاهين
+    if (long) {
+      if (rvNear(row.h4_pl, lvl, h4Tol)) return 15;
+      if (rvNear(row.d1_daylow, lvl, 0.5 * a)) return 15;      // قاع اليوم السابق
+      if (ses && rvNear(ses.lo, lvl, 0.3 * a)) return 15;      // قاع الجلسة الحالية
+      if (rvNear(row.h1_pl, lvl, 0.5 * a)) return 9;
+      // قيعان متساوية: محور آخر قريب من مستوى الاصطياد وليس هو نفسه (منع المطابقة الذاتية)
+      if (rvNear(row.last_pv_low, lvl, 0.15 * a) && Math.abs(row.last_pv_low - lvl) > 0.01) return 15;
+    } else {
+      if (rvNear(row.h4_ph, lvl, h4Tol)) return 15;
+      if (rvNear(row.d1_dayhigh, lvl, 0.5 * a)) return 15;     // قمة اليوم السابق
+      if (ses && rvNear(ses.hi, lvl, 0.3 * a)) return 15;      // قمة الجلسة الحالية
+      if (rvNear(row.h1_ph, lvl, 0.5 * a)) return 9;
+      if (rvNear(row.last_pv_high, lvl, 0.15 * a) && Math.abs(row.last_pv_high - lvl) > 0.01) return 15;  // قمم متساوية
+    }
+    return 7;
+  }
+  let rvSessionExtremesCached = null; // تُملأ قبل نداء rvLevelScore من المُقيِّم (توفير مسح متكرر)
+
+  // شمعة تأكيد الدخول (الإغلاق الحالي): جسم قوي باتجاه الإشارة ومدى ≥ 0.7×ATR = 15
+  function rvConfirmCandle(row, long) {
+    const o = row.open, h = row.high, l = row.low, c = row.close, a = row.atr;
+    if (isN(o) || isN(a) || a <= 0) return 0;
+    const rng = h - l;
+    if (!(rng > 0)) return 0;
+    if (long) {
+      const pos = (c - l) / rng;
+      if (c > o && pos >= 0.60 && rng >= 0.7 * a) return 15;
+      if (c > o && pos >= 0.5) return 9;
+      return c > (h + l) / 2 ? 3 : 0;
+    } else {
+      const pos = (h - c) / rng;
+      if (c < o && pos >= 0.60 && rng >= 0.7 * a) return 15;
+      if (c < o && pos >= 0.5) return 9;
+      return c < (h + l) / 2 ? 3 : 0;
+    }
+  }
+
+  // Market Structure Shift بعد الاصطياد: كسر بإغلاق الجسم (منطق BOS/CHoCH القائم نفسه —
+  // مراسي محورية مؤكدة بإزاحة PIVOT_RIGHT). يعيد {ago, afterSweep} أو null.
+  function rvMss(row, long, swAgo) {
+    const K = C.RV_MSS_LOOKBACK;
+    const cands = [];
+    if (long) {
+      if (row.bos_dir > 0 && row.bos_ago <= K) cands.push(row.bos_ago);
+      if (row.choch_dir > 0 && row.choch_ago <= K) cands.push(row.choch_ago);
+    } else {
+      if (row.bos_dir < 0 && row.bos_ago <= K) cands.push(row.bos_ago);
+      if (row.choch_dir < 0 && row.choch_ago <= K) cands.push(row.choch_ago);
+    }
+    if (!cands.length) return null;
+    const ago = Math.min(...cands);
+    return { ago, afterSweep: ago < swAgo };
+  }
+
+  // اكتشاف ضعف الحركة السابقة (Early Reversal Detection) — لا يدخل منفرداً، يرفع الدرجة فقط.
+  // يعيد عدد العوامل المحققة (0..5) من: ضعف الموجة، ضعف الأجسام، تراكم الذيول المقابلة،
+  // فشل تسجيل قاع/قمة جديد بعد الاصطياد، استعادة زخم RSI من التشبع المعاكس.
+  function rvExhaustion(ctx, i, long) {
+    const row = ctx[i], a = row.atr;
+    if (isN(a) || a <= 0) return 0;
+    let n = 0;
+    // 1) الموجة الأخيرة أضعف من سابقتها (أقل من 80% منها) — قمم/قيعان محورية مؤكدة على آخر 60 شمعة
+    {
+      const s = Math.max(0, i - 60);
+      const seg = ctx.slice(s, i + 1);
+      const phV = pivotHighs(seg.map((r) => r.high), C.PIVOT_LEFT, C.PIVOT_RIGHT);
+      const plV = pivotLows(seg.map((r) => r.low), C.PIVOT_LEFT, C.PIVOT_RIGHT);
+      const highs = [], lows = [];
+      for (let k = 0; k < seg.length - C.PIVOT_RIGHT; k++) {
+        if (!isN(phV[k])) highs.push({ v: phV[k], k });
+        if (!isN(plV[k])) lows.push({ v: plV[k], k });
+      }
+      if (long && highs.length >= 2 && lows.length >= 1) {
+        const lastH = highs[highs.length - 1], prevH = highs[highs.length - 2];
+        let w1 = null, w0 = null;
+        for (const q of lows) {
+          if (q.k > lastH.k) w1 = w1 === null ? lastH.v - q.v : Math.max(w1, lastH.v - q.v);
+          if (q.k > prevH.k && q.k < lastH.k) w0 = w0 === null ? prevH.v - q.v : Math.max(w0, prevH.v - q.v);
+        }
+        if (w1 !== null && w0 !== null && w0 > 0 && w1 < 0.8 * w0) n++;
+      }
+      if (!long && lows.length >= 2 && highs.length >= 1) {
+        const lastL = lows[lows.length - 1], prevL = lows[lows.length - 2];
+        let w1 = null, w0 = null;
+        for (const q of highs) {
+          if (q.k > lastL.k) w1 = w1 === null ? q.v - lastL.v : Math.max(w1, q.v - lastL.v);
+          if (q.k > prevL.k && q.k < lastL.k) w0 = w0 === null ? q.v - prevL.v : Math.max(w0, q.v - prevL.v);
+        }
+        if (w1 !== null && w0 !== null && w0 > 0 && w1 < 0.8 * w0) n++;
+      }
+    }
+    // 2) ضعف أجسام شموع الموجة (متوسط الجسم/المدى < 0.45 في اتجاه الموجة) و3) الذيول المقابلة ≥ 40% في شمعتين من آخر 3
+    {
+      let bodySum = 0, bodyCnt = 0, wickCnt = 0, wickChk = 0;
+      for (let j = Math.max(1, i - 4); j <= i; j++) {
+        const r = ctx[j], rng = r.high - r.low;
+        if (!(rng > 0)) continue;
+        if (long) {
+          if (r.close < r.open) { bodySum += Math.abs(r.close - r.open) / rng; bodyCnt++; }
+          if ((Math.min(r.open, r.close) - r.low) / rng >= 0.40) wickCnt++;
+        } else {
+          if (r.close > r.open) { bodySum += Math.abs(r.close - r.open) / rng; bodyCnt++; }
+          if ((r.high - Math.max(r.open, r.close)) / rng >= 0.40) wickCnt++;
+        }
+        wickChk++;
+      }
+      if (bodyCnt >= 2 && bodySum / bodyCnt < 0.45) n++;
+      if (wickChk >= 3 && wickCnt >= 2) n++;
+    }
+    // 4) فشل تسجيل قاع/قمة جديد بعد الاصطياد (‏Higher Low/Lower Low الجوهري)
+    {
+      const swAgo = long ? row.sweep_sell : row.sweep_buy;
+      const swExt = long ? row.sweep_sell_ext : row.sweep_buy_ext;
+      if (!isN(swAgo) && swAgo >= 2 && !isN(swExt)) {
+        const seg = ctx.slice(i - Math.min(swAgo, 6), i + 1);
+        if (long) {
+          if (Math.min(...seg.map((r) => r.low)) > swExt + 0.05 * a) n++;
+        } else {
+          if (Math.max(...seg.map((r) => r.high)) < swExt - 0.05 * a) n++;
+        }
+      }
+    }
+    // 5) RSI يخرج من التشبع المعاكس باتجاه الانعكاس
+    {
+      const rsiNow = row.rsi, rsiPast = i >= 3 ? ctx[i - 3].rsi : nan;
+      if (!isN(rsiNow) && !isN(rsiPast)) {
+        if (long && rsiPast < 35 && rsiNow > rsiPast + 4) n++;
+        if (!long && rsiPast > 65 && rsiNow < rsiPast - 4) n++;
+      }
+    }
+    return n;
+  }
+
+  // مضاعف المخاطرة من الاتجاه الأكبر — عامل حجم فقط وليس مانعاً:
+  // متوافق مع H1 = 1.0 (0.50%)، محايد = 0.7 (0.35%)، معاكس مع ترند H1 وD1 = 0.5 (0.25%)
+  function rvRiskMult(row, long) {
+    const e21 = row.h1_ema21, e50 = row.h1_ema50;
+    if (isN(e21) || isN(e50)) return 0.7;
+    const h1Up = e21 > e50, h1Dn = e21 < e50;
+    const d1Up = !isN(row.d1_ema20) && row.d1_ema20 > row.d1_ema50 && row.d1_close > row.d1_ema20;
+    const d1Dn = !isN(row.d1_ema20) && row.d1_ema20 < row.d1_ema50 && row.d1_close < row.d1_ema20;
+    if (long) {
+      if (h1Up) return 1.0;
+      if (h1Dn && d1Dn) return 0.5;
+      return 0.7;
+    } else {
+      if (h1Dn) return 1.0;
+      if (h1Up && d1Up) return 0.5;
+      return 0.7;
+    }
+  }
+
+  // خطة الانعكاس: الوقف من قاع/قمة الاصطياد نفسه ± هامش قابل للضبط (RV_SL_BUFFER_ATR)،
+  // بوابات التكلفة والمساحة مشتركة مع الاتجاهي لكن بحد مساحة 1.5R (مطلب الانعكاس)،
+  // وأهداف هيكلية: TP1=1R (تعادل)، TP2=2R/مستوى السيولة التالي، TP3=3R/التالي — تُقصّ قبل المستوى المعاكس
+  function buildReversalPlan(row, a, long, ext) {
+    planReject = null;
+    const af = (C.FAST_ATR !== false && row.atr_fast > a) ? row.atr_fast : a;
+    let sl, dist;
+    if (long) {
+      sl = ext - C.RV_SL_BUFFER_ATR * af;
+      dist = row.close - sl;
+      if (dist < C.SL_MIN_ATR * af) { sl = row.close - C.SL_MIN_ATR * af; dist = row.close - sl; }
+      if (dist > C.SL_MAX_ATR * a) { planReject = "sl_cap"; return null; }
+    } else {
+      sl = ext + C.RV_SL_BUFFER_ATR * af;
+      dist = sl - row.close;
+      if (dist < C.SL_MIN_ATR * af) { sl = row.close + C.SL_MIN_ATR * af; dist = sl - row.close; }
+      if (dist > C.SL_MAX_ATR * a) { planReject = "sl_cap"; return null; }
+    }
+    let costPct = null;
+    if (C.COST_GATE !== false) {
+      const cc = planCosts(), rt = +cc.spread + +cc.commission + 2 * +cc.slippage;
+      if (rt > 0) {
+        const floor = rt / C.COST_MAX_SHARE;
+        if (dist < floor) { dist = floor; sl = long ? row.close - floor : row.close + floor; }
+        if (dist > C.SL_MAX_ATR * a) { planReject = "cost"; return null; }
+        costPct = Math.round(100 * rt / dist);
+      }
+    }
+    const room = (C.ROOM_GATE === false) ? Infinity : rvRoomToLevel(row, long, row.close);
+    if (isFinite(room) && room / dist < C.RV_ROOM_MIN_R) { planReject = "room"; return null; }
+    const tps = clipTargets([1.0, 2.0, 3.0, 0, 0], a, dist, room);
+    return { sl, dist, tps, costPct, roomR: isFinite(room) ? room / dist : null, fastAtr: af > a ? af : null };
+  }
+
+  // مسار الانعكاس الأساسي: Sweep صالح → MSS بعده → استعادة قائمة → خطة سليمة → الدرجة
+  // يعيد { t, accepted, watch, diag } — accepted/watch كائن إشارة كامل أو null
+  function evaluateReversal(ctx, i, opts) {
+    const row = ctx[i];
+    const out = { t: row.t, accepted: null, watch: null, diag: [] };
+    if (C.RV_ENABLED === false) { out.diag.push({ long: null, setup: "RV", reasons: ["disabled"], score: 0 }); return out; }
+    const a = row.atr;
+    if (isN(a) || a <= 0 || isN(row.h1_close) || isN(row.h4_close)) {
+      out.diag.push({ long: null, setup: "RV", reasons: ["warmup"], score: 0 }); return out;
+    }
+    rvSessionExtremesCached = rvSessionExtremes(ctx, i);
+    const live = !(opts && opts.noGates);
+    const recs = [];
+    for (const long of [true, false]) {
+      if (long && C.RV_BUY_ENABLED === false) continue;
+      if (!long && C.RV_SELL_ENABLED === false) continue;
+      const rec = { long, setup: long ? "RV_BUY" : "RV_SELL", score: 0, reasons: [], ok: false, parts: null };
+      const swAgo = long ? row.sweep_sell : row.sweep_buy;
+      const swExt = long ? row.sweep_sell_ext : row.sweep_buy_ext;
+      const swLvl = long ? row.sweep_sell_lvl : row.sweep_buy_lvl;
+      // المرحلة 2 — Sweep صالح خلال نافذة الانعكاس (إلزامي لا يعوّضه Score)
+      if (isN(swAgo) || isN(swLvl) || swAgo > C.RV_SWEEP_LOOKBACK) {
+        rec.reasons.push("no_sweep"); rec.sweepOk = false;
+      } else {
+        rec.sweepOk = true; rec.score = 25;
+        // المرحلة 3 — MSS بعد الاصطياد (إلزامي)
+        const mss = rvMss(row, long, swAgo);
+        if (!mss) { rec.reasons.push("no_mss"); }
+        else if (!mss.afterSweep) { rec.reasons.push("mss_before_sweep"); }
+        else {
+          rec.score += 25;
+          // المرحلة 4 — الاستعادة ما زالت قائمة: الإغلاق الحالي في الجهة الصحيحة من المستوى
+          const reclaimOk = long ? row.close > swLvl : row.close < swLvl;
+          if (!reclaimOk) { rec.reasons.push("sweep_invalidated"); }
+          // مضاد الملاحقة: أقصى ابتعاد عن مستوى الاصطياد
+          else if (Math.abs(row.close - swLvl) / a > C.RV_MAX_DIST_ATR) { rec.reasons.push("entry_far"); }
+          else {
+            const plan = buildReversalPlan(row, a, long, swExt);
+            if (!plan) { rec.reasons.push(planReject || "plan"); }
+            else {
+              const lvlS = rvLevelScore(row, long, swLvl, a);
+              const cdS = rvConfirmCandle(row, long);
+              const exN = rvExhaustion(ctx, i, long);
+              const exS = exN >= 2 ? 10 : (exN === 1 ? 5 : 0);
+              const roomS = plan.roomR === null ? 10 : (plan.roomR >= 2.5 ? 10 : (plan.roomR >= 1.8 ? 6 : 2));
+              rec.score += lvlS + cdS + exS + roomS;
+              rec.parts = { sweep: 25, mss: 25, level: lvlS, candle: cdS, exhaustion: exS, room: roomS };
+              rec.exhaustion = exN;
+              rec.ok = true;
+              rec.plan = plan;
+            }
+          }
+        }
+      }
+      recs.push(rec);
+    }
+    // الاختيار: أعلى درجة بين الجهتين المؤهلتين
+    recs.sort((x, y) => (y.ok ? 1 : 0) - (x.ok ? 1 : 0) || y.score - x.score);
+    const best = recs[0] || null;
+    if (best && best.ok) {
+      const mult = rvRiskMult(row, best.long);
+      const sig = {
+        t: row.t, kind: "reversal", long: best.long, grade: "RV", setup: best.setup,
+        regime: row.regime, score: best.score, parts: best.parts, exhaustion: best.exhaustion,
+        close: row.close, atr: a, style: "market", limit: null,
+        sl_ref: best.plan.sl, sl_dist: best.plan.dist, tp_r: best.plan.tps,
+        level: best.long ? row.sweep_sell_lvl : row.sweep_buy_lvl,
+        sweep_ext: best.long ? row.sweep_sell_ext : row.sweep_buy_ext,
+        sweep_ago: best.long ? row.sweep_sell : row.sweep_buy,
+        room_r: best.plan.roomR === null ? null : +best.plan.roomR.toFixed(2),
+        cost_pct: best.plan.costPct, htf_mult: mult,
+        risk_pct: +(C.RV_RISK_PCT * mult).toFixed(4),
+      };
+      if (live && gateCfg.news && newsInfo(row.t + 900000).active) {
+        best.reasons.push("news");
+      } else if (live && gateCfg.cd && cooldownHit(row.t + 900000, best.long, best.setup)) {
+        best.reasons.push("cooldown");
+      } else if (best.score >= C.RV_SCORE_MIN) {
+        out.accepted = sig;
+      } else if (best.score >= C.RV_WATCH_MIN) {
+        sig.watchOnly = true;
+        out.watch = sig;
+        best.reasons.push("score_low");
+      } else {
+        best.reasons.push("score_low");
+      }
+    }
+    out.diag = recs;
+    return out;
+  }
+
+  // مسار الاستعادة المستقل (Reclaim): كسر مستوى تجمع بإغلاق ثم عودة الإغلاق خلفه بلا عمق اصطياد إلزامي،
+  // يليه تأكيد (كسر هيكل بعد الاستعادة أو شمعة قوية). الوقف خلف مدى الكسر ± الهامش.
+  function evaluateReclaim(ctx, i, opts) {
+    const row = ctx[i];
+    const out = { t: row.t, accepted: null, watch: null, diag: [] };
+    if (C.RV_ENABLED === false || C.RV_RECLAIM_ENABLED === false) {
+      out.diag.push({ long: null, setup: "RECLAIM", reasons: ["disabled"], score: 0 }); return out;
+    }
+    const a = row.atr;
+    if (isN(a) || a <= 0 || isN(row.h1_close) || isN(row.h4_close)) {
+      out.diag.push({ long: null, setup: "RECLAIM", reasons: ["warmup"], score: 0 }); return out;
+    }
+    rvSessionExtremesCached = rvSessionExtremes(ctx, i);
+    const live = !(opts && opts.noGates);
+    const recs = [];
+    for (const long of [true, false]) {
+      const rec = { long, setup: long ? "RECLAIM_BUY" : "RECLAIM_SELL", score: 0, reasons: [], ok: false, parts: null };
+      const rcAgo = long ? row.reclaim_buy : row.reclaim_sell;
+      const rcExt = long ? row.reclaim_buy_ext : row.reclaim_sell_ext;
+      const rcLvl = long ? row.reclaim_buy_lvl : row.reclaim_sell_lvl;
+      if (isN(rcAgo) || isN(rcLvl) || rcAgo > C.RV_RECLAIM_LOOKBACK) {
+        rec.reasons.push("no_sweep"); rec.sweepOk = false;   // لا حدث استعادة صالح
+      } else {
+        rec.sweepOk = true; rec.score = 25;
+        const mss = rvMss(row, long, rcAgo);
+        const cdS0 = rvConfirmCandle(row, long);
+        // جودة المستوى تُحسب هنا: الاستعادة الضعيفة (بدون كسر هيكل) تُقبل فقط على مستوى
+        // مميز H1/H4/يومي/جلسة/متساوي (≥ 9) — استعادة شمعة M15 عشوائية بشمعة عادية تُرفض
+        const lvlS0 = rvLevelScore(row, long, rcLvl, a);
+        const confirmOk = (mss && mss.afterSweep) || (cdS0 >= 9 && lvlS0 >= 9);
+        if (!confirmOk) { rec.reasons.push("no_mss"); }
+        else {
+          const reclaimOk = long ? row.close > rcLvl : row.close < rcLvl;
+          if (!reclaimOk) { rec.reasons.push("sweep_invalidated"); }
+          else if (Math.abs(row.close - rcLvl) / a > C.RV_MAX_DIST_ATR) { rec.reasons.push("entry_far"); }
+          else {
+            const plan = buildReversalPlan(row, a, long, rcExt);
+            if (!plan) { rec.reasons.push(planReject || "plan"); }
+            else {
+              const lvlS = lvlS0;   // حُسبت أعلاه في بوابة التأكيد
+              const cdS = Math.max(cdS0, 3);
+              const exN = rvExhaustion(ctx, i, long);
+              const exS = exN >= 2 ? 10 : (exN === 1 ? 5 : 0);
+              const roomS = plan.roomR === null ? 10 : (plan.roomR >= 2.5 ? 10 : (plan.roomR >= 1.8 ? 6 : 2));
+              rec.score += (mss && mss.afterSweep ? 25 : 12) + lvlS + cdS + exS + roomS;
+              rec.parts = { sweep: 25, mss: mss && mss.afterSweep ? 25 : 12, level: lvlS, candle: cdS, exhaustion: exS, room: roomS };
+              rec.exhaustion = exN;
+              rec.ok = true;
+              rec.plan = plan;
+            }
+          }
+        }
+      }
+      recs.push(rec);
+    }
+    recs.sort((x, y) => (y.ok ? 1 : 0) - (x.ok ? 1 : 0) || y.score - x.score);
+    const best = recs[0] || null;
+    if (best && best.ok) {
+      const mult = rvRiskMult(row, best.long);
+      const sig = {
+        t: row.t, kind: "reclaim", long: best.long, grade: "RC", setup: best.setup,
+        regime: row.regime, score: best.score, parts: best.parts, exhaustion: best.exhaustion,
+        close: row.close, atr: a, style: "market", limit: null,
+        sl_ref: best.plan.sl, sl_dist: best.plan.dist, tp_r: best.plan.tps,
+        level: best.long ? row.reclaim_buy_lvl : row.reclaim_sell_lvl,
+        sweep_ext: best.long ? row.reclaim_buy_ext : row.reclaim_sell_ext,
+        sweep_ago: best.long ? row.reclaim_buy : row.reclaim_sell,
+        room_r: best.plan.roomR === null ? null : +best.plan.roomR.toFixed(2),
+        cost_pct: best.plan.costPct, htf_mult: mult,
+        risk_pct: +(C.RV_RISK_PCT * mult).toFixed(4),
+      };
+      if (live && gateCfg.news && newsInfo(row.t + 900000).active) {
+        best.reasons.push("news");
+      } else if (live && gateCfg.cd && cooldownHit(row.t + 900000, best.long, best.setup)) {
+        best.reasons.push("cooldown");
+      } else if (best.score >= C.RV_SCORE_MIN) {
+        out.accepted = sig;
+      } else if (best.score >= C.RV_WATCH_MIN) {
+        sig.watchOnly = true;
+        out.watch = sig;
+        best.reasons.push("score_low");
+      } else {
+        best.reasons.push("score_low");
+      }
+    }
+    out.diag = recs;
+    return out;
+  }
+
+  // الواجهة الموحدة للمسارين + إزالة التكرار: نفس الشمعة والاتجاه في الانعكاس والاستعادة
+  // → الانعكاس أولوية (Sweep المؤكد أقوى) والاستعادة تُسجّل مكررة
+  function rvEvaluate(ctx, i, opts) {
+    const rv = evaluateReversal(ctx, i, opts);
+    const rc = evaluateReclaim(ctx, i, opts);
+    const out = { t: ctx[i].t, accepted: null, watch: null, diag: [], reclaim_dropped: null };
+    out.diag = [...(rv.diag || []), ...(rc.diag || [])];
+    const pick = (a, b) => {
+      if (a && b && a.long === b.long) { out.reclaim_dropped = { t: b.t, setup: b.setup, score: b.score, reason: "duplicate" }; return a; }
+      return a || b || null;
+    };
+    out.accepted = pick(rv.accepted, rc.accepted);
+    out.watch = pick(rv.watch, rc.watch);
+    return out;
+  }
+
+  // سجل انعكاسات/استعادات آخر N يوماً — للوحة الحية والتدقيق (القبول + المراقبة)
+  function reversalsLog(ctx, days) {
+    const out = [];
+    if (!ctx || ctx.length < 3) return out;
+    const startT = ctx[ctx.length - 1].t - days * 86400000;
+    for (let i = 1; i < ctx.length; i++) {
+      if (ctx[i].t < startT) continue;
+      const r = rvEvaluate(ctx, i, { noGates: true });
+      if (r.accepted) out.push(r.accepted);
+      else if (r.watch) out.push(r.watch);
+    }
+    // تجميع الشموع المتصلة لنفس الإعداد (نفس سلوك watchLog): أعلى درجة في المجموعة
+    const merged = [];
+    let cur = null;
+    for (const s of out) {
+      const same = cur && cur.long === s.long && cur.setup === s.setup && s.t - cur.t <= 4 * 900000;
+      if (same) {
+        if (s.score > cur.score) cur = s;
+        cur.t_end = s.t;
+      } else {
+        if (cur) merged.push(cur);
+        cur = Object.assign({}, s);
+      }
+    }
+    if (cur) merged.push(cur);
+    return merged.slice(-60);
+  }
+
+  // تعديل إعدادات V2 من الواجهة — مفاتيح محصورة فقط (لا حقن عشوائي في C)
+  function setRVConfig(patch) {
+    const keys = ["RV_ENABLED", "RV_BUY_ENABLED", "RV_SELL_ENABLED", "RV_RECLAIM_ENABLED",
+      "RV_SCORE_MIN", "RV_WATCH_MIN", "RV_SWEEP_LOOKBACK", "RV_MSS_LOOKBACK",
+      "RV_SL_BUFFER_ATR", "RV_ROOM_MIN_R", "RV_MAX_DIST_ATR", "RV_RISK_PCT", "RV_REARM_BARS"];
+    let applied = 0;
+    if (!patch || typeof patch !== "object") return applied;
+    for (const k of keys) {
+      const v = patch[k];
+      if (v === undefined || v === null) continue;
+      if (typeof C[k] === "boolean" && typeof v === "boolean") { C[k] = v; applied++; }
+      else if (typeof C[k] === "number" && typeof v === "number" && isFinite(v)) { C[k] = v; applied++; }
+    }
+    return applied;
   }
 
   function evaluateSignal(row, prevRow, opts) {
@@ -1749,6 +2324,14 @@ section.card,#decision{scroll-margin-top:60px}
   function dashboard(ctx) {
     const r = ctx[ctx.length - 1], p = ctx[ctx.length - 2];
     const sig = evaluateSignal(r, p);
+    // V2.0: تقييم محرك الانعكاس على آخر شمعة مغلقة — قبول أو مراقبة أو لا شيء، مع التشخيص
+    let rv = null, rvState = null;
+    try {
+      const rvo = rvEvaluate(ctx, ctx.length - 1, {});
+      rv = rvo.accepted || rvo.watch || null;
+      rvState = { reasons: (rvo.diag || []).map((x) => ({ setup: x.setup, long: x.long, reasons: x.reasons, score: x.score })),
+        reclaim_dropped: rvo.reclaim_dropped };
+    } catch (e) { /* لوحة الانعكاس لا تعطل اللوحة الرئيسية */ }
     return {
       t: r.t, close: r.close,
       macro: macroState(r),
@@ -1760,6 +2343,7 @@ section.card,#decision{scroll-margin-top:60px}
       dominance: r.h1_pdi > r.h1_mdi ? "المشترون" : "البائعون",
       liquidity: liquidityState(r), structure: structureState(r),
       vol: volState(r), vol_pct: r.atr_pct,
+      reversal: rv, reversal_state: rvState,
       signal: sig ? {
         long: sig.long, grade: sig.grade, score: sig.score, setup: sig.setup,
         setup_ar: SETUP_AR[sig.setup] || sig.setup, style: sig.style, limit: sig.limit,
@@ -1931,12 +2515,13 @@ section.card,#decision{scroll-margin-top:60px}
   }
 
   return {
-    C, FACTOR_NAMES, REGIME_AR, SETUP_AR,
+    C, FACTOR_NAMES, REGIME_AR, SETUP_AR, RV_REJECT_AR,
     buildContext, evaluateSignal, evaluateWatch, watchLog, readiness,
     legacyLog, noteReject, setStopEvents, setGates, newsInfo, rejectSummary, gateCfg,
     buildTradePlan, // خطاف اختبار: خطة التداول (المسار القسري السوقي للتحسين 3)
     dashboard, signalsLog, shadowLog, effectiveThreshold, tp1FirstOutcome, shortBacktest, h1SlopeOk,
     sessionGateOk, signalSessionOk,
+    evaluateReversal, evaluateReclaim, rvEvaluate, reversalsLog, setRVConfig, rvRiskMult, // V2.0
     macroState, momentumState, liquidityState, structureState, volState,
     // خطافات اختبار التشخيص: مقارنة المسار التزايدي للمئين مع الحسم الكامل
     rollingPercentiles, pctlCacheClear: () => _pctlCache.clear(),
@@ -5052,6 +5637,19 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         [D(20, 19, 59), true], [D(20, 20, 0), false], [D(21, 12, 0), false], [D(22, 12, 0), false]];
       check("بوابة الجلسة 5:00–20:59 UTC",
         gCases.every(([t, w]) => EMP.sessionGateOk(t) === w), `${gCases.length} حدود`);
+      // V2.0: محرك الانعكاس — شكل النتيجة واستقراره على بيانات حتمية
+      try {
+        const rvo = EMP.rvEvaluate(ctx, ctx.length - 1, {});
+        check("محرك الانعكاس V2 — شكل النتيجة", !!rvo && Array.isArray(rvo.diag) &&
+          (rvo.accepted === null || (typeof rvo.accepted.score === "number" && typeof rvo.accepted.risk_pct === "number")),
+          rvo && rvo.accepted
+            ? `قبول ${rvo.accepted.setup} score=${rvo.accepted.score} risk=${(rvo.accepted.risk_pct * 100).toFixed(2)}%`
+            : `لا قبول — ${(rvo.diag || []).map((d) => d.reasons.join("+")).filter(Boolean).join(" | ") || "لا مرشح"}`);
+        const rlog = EMP.reversalsLog(ctx, 5);
+        check("سجل الانعكاسات V2 — تجميع سليم", Array.isArray(rlog), `${rlog.length} فرصة في 5 أيام (بيانات اصطناعية)`);
+      } catch (e) {
+        check("محرك الانعكاس V2 — شكل النتيجة", false, "استثناء: " + (e && e.message ? e.message : e));
+      }
       // 4) وحدة التدقيق — حالات ثابتة بدون شبكة
       const m1 = window.EMP_AUDIT;
       check("وحدة التدقيق محمّلة", !!m1);
@@ -5173,6 +5771,103 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     rd.readAsText(file);
   }
 
+  // ── V2.0: محرك الانعكاس — الإعدادات والعرض في اللوحة ──────────────────
+  const RV_CFG_KEY = "emp_rv_cfg_v1";
+  let rvCfg = { on: true, buy: true, sell: true, reclaim: true, scoreMin: 70, watchMin: 60, buf: 0.2, risk: 0.5, dist: 1.2 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(RV_CFG_KEY) || "null");
+    if (saved && typeof saved === "object") rvCfg = Object.assign(rvCfg, saved);
+  } catch (e) { /* تفضيلات تالفة → الافتراضي */ }
+  function rvCfgApply() {
+    EMP.setRVConfig({
+      RV_ENABLED: !!rvCfg.on, RV_BUY_ENABLED: !!rvCfg.buy, RV_SELL_ENABLED: !!rvCfg.sell,
+      RV_RECLAIM_ENABLED: !!rvCfg.reclaim, RV_SCORE_MIN: +rvCfg.scoreMin, RV_WATCH_MIN: +rvCfg.watchMin,
+      RV_SL_BUFFER_ATR: +rvCfg.buf, RV_RISK_PCT: +rvCfg.risk / 100, RV_MAX_DIST_ATR: +rvCfg.dist,
+    });
+  }
+  rvCfgApply(); // تُطبق قبل أول دورة تحديث
+  function rvFormRead() {
+    const g = (id) => $(id);
+    return {
+      on: g("rvOn").checked, buy: g("rvBuyOn").checked, sell: g("rvSellOn").checked, reclaim: g("rvReclaimOn").checked,
+      scoreMin: Math.max(50, Math.min(95, +g("rvScoreMin").value || 70)),
+      watchMin: Math.max(40, Math.min(90, +g("rvWatchMin").value || 60)),
+      buf: Math.max(0.05, Math.min(0.5, +g("rvBuf").value || 0.2)),
+      risk: Math.max(0.1, Math.min(1, +g("rvRisk").value || 0.5)),
+      dist: Math.max(0.5, Math.min(2.5, +g("rvDist").value || 1.2)),
+    };
+  }
+  function rvFormFill() {
+    const g = (id) => $(id);
+    if (!g("rvOn")) return;
+    g("rvOn").checked = !!rvCfg.on; g("rvBuyOn").checked = !!rvCfg.buy;
+    g("rvSellOn").checked = !!rvCfg.sell; g("rvReclaimOn").checked = !!rvCfg.reclaim;
+    g("rvScoreMin").value = rvCfg.scoreMin; g("rvWatchMin").value = rvCfg.watchMin;
+    g("rvBuf").value = rvCfg.buf; g("rvRisk").value = rvCfg.risk; g("rvDist").value = rvCfg.dist;
+  }
+  function rvPartsAr(p) {
+    if (!p) return "";
+    return `اصطياد ${p.sweep} • كسر هيكل ${p.mss} • مستوى ${p.level} • شمعة ${p.candle} • ضعف حركة ${p.exhaustion} • مساحة ${p.room}`;
+  }
+  function renderReversal(d, closedCtx) {
+    const chip = $("rvStateChip"), body = $("rvBody"), log = $("rvLog");
+    if (!chip || !body) return;
+    if (!rvCfg.on) {
+      chip.textContent = "معطّل";
+      body.textContent = "محرك الانعكاس معطّل من الإعدادات — مسار الاتجاه الرسمي يعمل كالمعتاد.";
+      if (log) log.innerHTML = "";
+      return;
+    }
+    const rv = d.reversal;
+    if (rv) {
+      const dir = rv.long ? "شراء انعكاسي" : "بيع انعكاسي";
+      const state = rv.watchOnly ? "مراقبة (دون العتبة)" : "مقبول للتنفيذ";
+      chip.textContent = `${state} — ${rv.score}/100`;
+      chip.classList.toggle("on", !rv.watchOnly);
+      const tps = (rv.tp_r || []).filter(Boolean).map((r) => (rv.sl_dist * r).toFixed(1)).join(" / ");
+      body.innerHTML =
+        `<div><b>${state}</b> — ${EMP.SETUP_AR[rv.setup] || rv.setup} (${dir}) على إغلاق ${fmtCairo(rv.t + BAR_MS)} مصر</div>` +
+        `<div>الدرجة: <b>${rv.score}/100</b> (${rvPartsAr(rv.parts)}) — المخاطرة: <b>${(rv.risk_pct * 100).toFixed(2)}%</b> من الحساب (الاتجاه الأكبر ×${rv.htf_mult})</div>` +
+        `<div>مستوى الاصطياد: ${isFinite(rv.level) ? rv.level.toFixed(2) : "—"} | مدى الاصطياد: ${isFinite(rv.sweep_ext) ? rv.sweep_ext.toFixed(2) : "—"} | قبل ${isFinite(rv.sweep_ago) ? Math.round(rv.sweep_ago) : "—"} شمعة</div>` +
+        `<div>الدخول ≈ ${rv.close.toFixed(2)} | الوقف: <b>${rv.sl_ref.toFixed(2)}</b> (${rv.sl_dist.toFixed(2)}$ = ${rv.sl_dist / rv.atr > 0 ? (rv.sl_dist / rv.atr).toFixed(2) : "—"} ATR) | الأهداف R: ${tps}</div>` +
+        `<div>المساحة لأقرب مستوى معاكس: ${rv.room_r === null || rv.room_r === undefined ? "مفتوحة" : rv.room_r.toFixed(2) + "R"} | التكلفة من الوقف: ${rv.cost_pct === null || rv.cost_pct === undefined ? "—" : rv.cost_pct + "%"} | إرهاض الانعكاس: ${rv.exhaustion ?? "—"}/5</div>`;
+    } else {
+      chip.textContent = "لا إعداد الآن";
+      chip.classList.remove("on");
+      const st = d.reversal_state;
+      const rows = (st && st.reasons || [])
+        .filter((x) => x.reasons && x.reasons.length && !(x.reasons.length === 1 && (x.reasons[0] === "no_sweep" || x.reasons[0] === "warmup")))
+        .map((x) => {
+          const setupAr = EMP.SETUP_AR[x.setup] || x.setup;
+          const why = x.reasons.map((r) => EMP.RV_REJECT_AR[r] || r).join("، ");
+          return `<div>${x.long === null ? "المسار" : (x.long ? "الشراء" : "البيع")} — ${setupAr}: ${why}${x.score ? ` (درجة جزئية ${x.score})` : ""}</div>`;
+        });
+      body.innerHTML = rows.length
+        ? `<div><b>لا إعداد انعكاسي على آخر شمعة مغلقة</b> — الأسباب:</div>${rows.join("")}`
+        : "لا إعداد انعكاسي ولا مرشح قريب على آخر شمعة مغلقة (لا اصطياد سيولة صالح).";
+    }
+    if (log && closedCtx && closedCtx.length > 10) {
+      try {
+        const items = EMP.reversalsLog(closedCtx, 7).slice(-8).reverse();
+        log.innerHTML = items.length
+          ? `<div class="a-note" style="margin-bottom:4px">انعكاسات واستعادات آخر 7 أيام (القبول والمراقبة):</div>` +
+            items.map((s) => `<div>${fmtCairo(s.t + BAR_MS)} — ${s.watchOnly ? "مراقبة" : "مقبول"} ${s.long ? "شراء" : "بيع"} ${EMP.SETUP_AR[s.setup] || s.setup} درجة ${s.score} وقف ${s.sl_ref.toFixed(2)}</div>`).join("")
+          : "";
+      } catch (e) { /* سجل الانعكاس لا يعطل اللوحة */ }
+    }
+  }
+  window.addEventListener("load", () => {
+    rvFormFill();
+    const saveBtn = $("rvSave");
+    if (saveBtn) saveBtn.addEventListener("click", () => {
+      rvCfg = rvFormRead();
+      try { localStorage.setItem(RV_CFG_KEY, JSON.stringify(rvCfg)); } catch (e) { /* */ }
+      rvCfgApply();
+      setStatus("حُفظت إعدادات محرك الانعكاس وتُطبق من الدورة القادمة");
+      if (lastDash) { try { renderReversal(lastDash, lastCtx); } catch (e) { /* */ } }
+    });
+  });
+
   // ── الدورة الكاملة: جلب → حساب → عرض ──
   let busy = false;
   let lastCtxSrc = null; // تتبع مصدر آخر بناء سياق — تغيّر المصدر يعني قيماً مختلفة لنفس الطوابع
@@ -5216,6 +5911,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         setStatus(statusText(["متصل", srcLabel, `القرار على إغلاق ${fmtCairo(lastClosedT + BAR_MS)} مصر`]));
       }
       renderDashboard(d);
+      try { renderReversal(d, closedCtx); } catch (e) { /* بطاقة الانعكاس لا تعطل اللوحة */ }
       try { renderReadiness(closedCtx); } catch (e) { /* لوحة التفسير لا تعطل اللوحة */ }
       try {
         const wlogAll = EMP.watchLog(closedCtx, 30); // نافذة محاسبة الظل: 30 يوماً
