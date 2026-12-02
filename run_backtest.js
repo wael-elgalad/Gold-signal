@@ -126,7 +126,13 @@ const CFG = {
   STALE_MIN_R: 0.2,
   // الأوامر المعلقة
   LIMIT_EXPIRE_BARS: 8,             // صلاحية الطلب المعلق
-  LIMIT_CANCEL_ATR: 1.2,            // إلغاء عند إغلاق عكسي أبعد من هذا
+  LIMIT_CANCEL_ATR: 1.2,            // إلغاء عند إغلاق عكسي بعيد عنه
+  // ═══ V2.0 — محرك الانعكاس: إعدادات العدّاء ═══
+  RV_REARM_BARS: 16,                // إعادة تسليح مستوى الاصطياد بعد صفقة قبوله منه (4 ساعات)
+  RV_TIME_STOP_BARS: 0,             // أفق زمني خاص لصفقات الانعكاس — 0 = نفس وقف الزمن الرسمي (8 شموع)
+                                    // يُختبر على 16 (4 ساعات) لأن الارتدادات الهيكلية أطول من أفق الاتجاهي
+  RV_MAX_PER_DAY: 3,                // سقف يومي مستقل لصفقات الانعكاس — ميزانية منفصلة كي لا يَجْوِع
+                                    // نشاط الانعكاس فرص الاتجاه (الميزانيتان منفصلتان لكن كل منهما مقيّدة)
 };
 
 // واجهة الأوامر
@@ -175,6 +181,35 @@ if (NO_TREND_CONFIRM) EMP.C.TREND_CONFIRM = false;
 if (NO_SPIKE_FREEZE) CFG.SPIKE_FREEZE_BARS = 0;
 if (NO_BE_ATR) CFG.BE_ATR_PROFIT = 0;
 if (NO_SPIKE_BE) CFG.SPIKE_BE = false;
+
+// ═════════ أعلام V2.0 — محرك الانعكاس ═════════
+//   --no-trend       : تعطيل مسار الاتجاه كلياً (عزل مسار الانعكاس في الاختبار)
+//   --no-reversal    : تعطيل مسار الانعكاس Sweep+MSS
+//   --no-reclaim     : تعطيل مسار الاستعادة Reclaim
+//   --trend-only     : اختصار = --no-reversal --no-reclaim (خط الأساس)
+//   --rv-score N     : عتبة قبول الانعكاس (افتراضي 70)
+//   --rv-watch N     : حد المراقبة (افتراضي 60)
+//   --rv-buffer X    : هامش وقف الانعكاس ×ATR (افتراضي 0.20 — يُختبر على 0.10/0.20/0.30)
+//   --rv-risk P      : مخاطرة الانعكاس الأساسية % (افتراضي 0.5 = النطاق 0.25–0.50% بعد مضاعف الاتجاه)
+//   --rv-lookback N  : صلاحية الاصطياد للانعكاس بالشموع (افتراضي 16)
+//   --rv-dist X      : أقصى ابتعاد عن المستوى ×ATR (افتراضي 1.2)
+//   --rv-rearm N     : إعادة تسليح المستوى بعد صفقة (افتراضي 16)
+const NO_TREND = argv.includes("--no-trend");
+const NO_REVERSAL = argv.includes("--no-reversal") || argv.includes("--trend-only");
+const NO_RECLAIM = argv.includes("--no-reclaim") || argv.includes("--trend-only");
+if (argVal("--rv-score")) EMP.C.RV_SCORE_MIN = parseFloat(argVal("--rv-score"));
+if (argVal("--rv-watch")) EMP.C.RV_WATCH_MIN = parseFloat(argVal("--rv-watch"));
+if (argVal("--rv-buffer")) EMP.C.RV_SL_BUFFER_ATR = parseFloat(argVal("--rv-buffer"));
+if (argVal("--rv-risk")) EMP.C.RV_RISK_PCT = parseFloat(argVal("--rv-risk")) / 100;
+if (argVal("--rv-lookback")) EMP.C.RV_SWEEP_LOOKBACK = parseInt(argVal("--rv-lookback"), 10);
+if (argVal("--rv-dist")) EMP.C.RV_MAX_DIST_ATR = parseFloat(argVal("--rv-dist"));
+if (argVal("--rv-rearm")) CFG.RV_REARM_BARS = parseInt(argVal("--rv-rearm"), 10);
+if (argVal("--rv-time")) CFG.RV_TIME_STOP_BARS = parseInt(argVal("--rv-time"), 10);
+if (argVal("--rv-maxday")) CFG.RV_MAX_PER_DAY = parseInt(argVal("--rv-maxday"), 10);
+// ربط أعلام العزل بمفاتيح المحرك نفسها (rvEvaluate يقرأ C.RV_*_ENABLED)
+if (NO_REVERSAL) { EMP.C.RV_BUY_ENABLED = false; EMP.C.RV_SELL_ENABLED = false; }
+if (NO_RECLAIM) EMP.C.RV_RECLAIM_ENABLED = false;
+const RV_ENABLED_ANY = (!NO_REVERSAL || !NO_RECLAIM) && EMP.C.RV_ENABLED !== false;
 
 // رقم الإصدار من ملف VERSION (المصدر الوحيد للحقيقة) — يظهر في مخرجات JSON
 function readVersion(dir) {
@@ -388,14 +423,21 @@ function runBacktest(ctx) {
   const trades = [];
   const equityCurve = [];
   const dayPnl = {}, dayTrades = {}, weekTrades = {};
+  const rvDayTrades = {}, rvWeekTrades = {};   // V2.0: ميزانية الانعكاس المستقلة
   const lastLossDirBar = {}, lastExitBar = {};
   let spikeUntil = -1;              // التحسين 8: تُجمَّد الإشارات الجديدة حتى هذا الفهرس بعد شمعة انفجار
+  // ═══ V2.0: حالة محرك الانعكاس في العدّاء ═══
+  const rvEvents = [];              // سجل أحداث الانعكاس (قبول/مراقبة/رفض بأسباب) لتصدير JSON والتتبع
+  const rvLevelLast = new Map();    // مستوى اصطياد مستعمل → فهرس الدخول (صفقة واحدة لكل مستوى)
   const stats = {
     signals: 0, blocked_session: 0, blocked_cooldown: 0, blocked_daily_stop: 0,
     blocked_spike: 0,
     blocked_limits: 0, blocked_sl_wide: 0, blocked_in_trade: 0, reversals: 0,
     weekend_exits: 0, stale_exits: 0, time_exits: 0, be_moves: 0, trail_moves: 0,
     spike_bes: 0,
+    rv_signals: 0, rv_taken: 0, reclaim_taken: 0, rv_wins: 0, rv_pnl: 0.0,
+    rv_watch: 0, rv_reverse_exits: 0, rv_blocked_rearm: 0, rv_blocked_in_trade: 0,
+    rv_suppressed: 0, rv_rejects: {},
     tp_fills: [0, 0, 0, 0, 0], limit_placed: 0, limit_filled: 0, limit_expired: 0,
     limit_cancelled: 0, limit_no_session: 0, market_entries: 0,
     throttle_blocks: 0, throttle_reductions: 0,
@@ -426,6 +468,11 @@ function runBacktest(ctx) {
     const d = tr.long ? 1 : -1;
     if (tr.realized < 0) lastLossDirBar[d] = i;
     lastExitBar[d] = i;
+    // V2.0: محاسبة صفقات الانعكاس
+    if (tr.grade === "RV" || tr.grade === "RC") {
+      if (tr.realized > 0) stats.rv_wins++;
+      stats.rv_pnl += tr.realized;
+    }
   }
 
   function gatesOk(sig, i, hour, weekday, day, week) {
@@ -435,9 +482,13 @@ function runBacktest(ctx) {
     const weekendBlock = CFG.NO_ENTRIES_WEEKEND &&
       (weekday >= 5 || (weekday === 4 && hour >= CFG.FLAT_FRIDAY_HOUR));
     if (weekendBlock || !inSession) { stats.blocked_session++; return false; }
-    if ((dayTrades[day] || 0) >= CFG.MAX_TRADES_PER_DAY ||
-        (weekTrades[week] || 0) >= CFG.MAX_TRADES_PER_WEEK) { stats.blocked_limits++; return false; }
     if ((dayPnl[day] || 0.0) <= -CFG.DAILY_STOP_PCT * cashRef[0]) { stats.blocked_daily_stop++; return false; }
+    // V2.0: ميزانيتان منفصلتان للحد اليومي — الاتجاهي ميزانيته الأصلية، والانعكاس له سقفه المستقل
+    const sigIsRv = sig.grade === "RV" || sig.grade === "RC";
+    if (sigIsRv) {
+      if ((rvDayTrades[day] || 0) >= CFG.RV_MAX_PER_DAY) { stats.blocked_limits++; return false; }
+    } else if ((dayTrades[day] || 0) >= CFG.MAX_TRADES_PER_DAY ||
+        (weekTrades[week] || 0) >= CFG.MAX_TRADES_PER_WEEK) { stats.blocked_limits++; return false; }
     const d = sig.long ? 1 : -1;
     if ((lastLossDirBar[d] !== undefined && i - lastLossDirBar[d] < CFG.COOLDOWN_AFTER_LOSS_BARS) ||
         (lastExitBar[d] !== undefined && i - lastExitBar[d] < CFG.COOLDOWN_AFTER_EXIT_BARS)) {
@@ -453,7 +504,12 @@ function runBacktest(ctx) {
     if (slDist < CFG.SL_MIN_ATR * sig.atr || slDist > CFG.SL_MAX_ATR * sig.atr) {
       stats.blocked_sl_wide++; return;
     }
-    let riskPct = Math.min(sig.grade === "A+" ? CFG.RISK_APLUS : CFG.RISK_B, CFG.MAX_RISK);
+    // V2.0: مخاطرة الانعكاس تأتي من المحرك نفسه (0.25–0.50% حسب توافق الاتجاه الأكبر)،
+    // وتخضع لنفس الخانق التكيفي والسقف المطلق
+    const isRv = sig.grade === "RV" || sig.grade === "RC";
+    let riskPct = isRv
+      ? Math.min(isFinite(sig.risk_pct) ? sig.risk_pct : 0.004, CFG.MAX_RISK)
+      : Math.min(sig.grade === "A+" ? CFG.RISK_APLUS : CFG.RISK_B, CFG.MAX_RISK);
     riskPct *= mult;
     let size = (cashRef[0] * riskPct) / slDist;
     size = Math.floor(size * 100) / 100.0;
@@ -464,9 +520,19 @@ function runBacktest(ctx) {
     cashRef[0] -= f;
     tr.fees += f;
     state.trade = tr;
-    dayTrades[day] = (dayTrades[day] || 0) + 1;
-    weekTrades[week] = (weekTrades[week] || 0) + 1;
     if (sig.style === "limit") stats.limit_filled++; else stats.market_entries++;
+    // V2.0: الميزانيتان — الاتجاهي يُحتسب في ميزانيته الأصلية، والانعكاس في ميزانيته المستقلة
+    if (isRv) {
+      stats.rv_taken++;
+      if (sig.grade === "RC") stats.reclaim_taken++;
+      const key = (sig.long ? "B" : "S") + "@" + (isFinite(sig.level) ? sig.level.toFixed(1) : "?");
+      rvLevelLast.set(key, i);   // صفقة واحدة لكل مستوى — إعادة التسليح بعد RV_REARM_BARS
+      rvDayTrades[day] = (rvDayTrades[day] || 0) + 1;
+      rvWeekTrades[week] = (rvWeekTrades[week] || 0) + 1;
+    } else {
+      dayTrades[day] = (dayTrades[day] || 0) + 1;
+      weekTrades[week] = (weekTrades[week] || 0) + 1;
+    }
   }
 
   function manageInBar(i, t, day) {
@@ -510,7 +576,10 @@ function runBacktest(ctx) {
   function manageOnClose(i, t, day) {
     const tr = state.trade;
     // وقف زمني صريح: خروج سوقي بعد TIME_STOP_BARS شمعة مهما كانت الحالة
-    if (CFG.TIME_STOP_BARS > 0 && tr.bars_held >= CFG.TIME_STOP_BARS) {
+    // V2.0: صفقات الانعكاس قد تحمل أفاً زمنياً أطول (RV_TIME_STOP_BARS) — افتراضياً نفس الانضباط
+    const timeStop = (tr.grade === "RV" || tr.grade === "RC") && CFG.RV_TIME_STOP_BARS > 0
+      ? CFG.RV_TIME_STOP_BARS : CFG.TIME_STOP_BARS;
+    if (timeStop > 0 && tr.bars_held >= timeStop) {
       const rem = tr.remaining();
       const f = tr.size * rem * fee("stale");
       cashRef[0] += tr.closePart(t, c[i], rem, "TIME", f);
@@ -652,7 +721,16 @@ function runBacktest(ctx) {
         } else {
           // إشارة سوقية: تنفيذ عند الافتتاح
           if (state.trade !== null) {
-            if (sig.grade === "A+" && sig.long !== state.trade.long) {
+            const tradeIsRv = state.trade.grade === "RV" || state.trade.grade === "RC";
+            const sigIsTrend = sig.grade === "A+" || sig.grade === "B";
+            const opposite = sig.long !== state.trade.long;
+            // V2.0 — أولوية مسار الاتجاه المعتمد:
+            //  (أ) A+ معاكس يقلب أي صفقة (القاعدة الأصلية)
+            //  (ب) أي إشارة اتجاه معتمدة (A+/B) تُغلق صفقة انعكاس مفتوحة وتحل محلها —
+            //      الانعكاس يملأ الفراغات ولا يحجب فرص الاتجاه المدققة
+            //  (ج) قبول انعكاسي معاكس يقلب صفقة الاتجاه (اكتشاف الانعكاس المبكر)
+            if ((sig.grade === "A+" && opposite) || (sigIsTrend && tradeIsRv) ||
+                ((sig.grade === "RV" || sig.grade === "RC") && opposite)) {
               const tr = state.trade;
               const rem = tr.remaining();
               const f = tr.size * rem * fee("stop");
@@ -660,6 +738,7 @@ function runBacktest(ctx) {
               tr.exit_time = t;
               tr.exit_reasons.push("REVERSE");
               stats.reversals++;
+              if (tr.grade === "RV" || tr.grade === "RC") stats.rv_reverse_exits++;
               finalize(tr, i, t, day);
               state.trade = null;
             } else {
@@ -680,20 +759,66 @@ function runBacktest(ctx) {
       if (!manageInBar(i, t, day)) manageOnClose(i, t, day);
     }
 
-    // ═══ (4) توليد إشارة من إغلاق هذه الشمعة (المحرك الرسمي نفسه) ═══
+    // ═══ (4) توليد إشارات من إغلاق هذه الشمعة ═══
+    // مسار الاتجاه الرسمي كما هو + V2.0: مسارا الانعكاس والاستعادة (مستقلان تماماً)
     if (state.pending === null && i < n - 1) {
-      const newSig = EMP.evaluateSignal(ctx[i], i > 0 ? ctx[i - 1] : ctx[i]);
-      if (newSig) {
-        stats.signals++;
-        newSig._bar = i;
-        if (newSig.style === "limit") stats.limit_placed++;
+      const trendSig = !NO_TREND ? EMP.evaluateSignal(ctx[i], i > 0 ? ctx[i - 1] : ctx[i]) : null;
+      let rvSig = null;
+      if (RV_ENABLED_ANY) {
+        const rvo = EMP.rvEvaluate(ctx, i);
+        // أحداث التشخيص: الأطراف التي فيها اصطياد/استعادة صالح فقط (وإلا لُوثّ السجل بلا فائدة)
+        for (const rec of (rvo.diag || [])) {
+          if (!rec.sweepOk || rec.ok) continue;   // المؤهلة تُسجّل أدناه كقبول/مراقبة
+          rvEvents.push({ t: ctx[i].t, bar: i, kind: "rejected", setup: rec.setup, long: rec.long,
+            score: rec.score, reasons: rec.reasons.slice() });
+          for (const rs of rec.reasons) stats.rv_rejects[rs] = (stats.rv_rejects[rs] || 0) + 1;
+        }
+        if (rvo.accepted) {
+          rvSig = rvo.accepted;
+          rvEvents.push({ t: ctx[i].t, bar: i, kind: "accepted", setup: rvSig.setup, long: rvSig.long,
+            score: rvSig.score, level: rvSig.level, close: rvSig.close, sl: rvSig.sl_ref,
+            tp_r: rvSig.tp_r.slice(), risk_pct: rvSig.risk_pct, parts: rvSig.parts });
+        } else if (rvo.watch) {
+          stats.rv_watch++;
+          rvEvents.push({ t: ctx[i].t, bar: i, kind: "watch", setup: rvo.watch.setup, long: rvo.watch.long,
+            score: rvo.watch.score, level: rvo.watch.level, close: rvo.watch.close });
+        }
+        if (rvo.reclaim_dropped) stats.rv_suppressed++;
+        // صفقة واحدة لكل مستوى: إعادة التسليح بعد RV_REARM_BARS شمعة
+        if (rvSig) {
+          const key = (rvSig.long ? "B" : "S") + "@" + (isFinite(rvSig.level) ? rvSig.level.toFixed(1) : "?");
+          const last = rvLevelLast.get(key);
+          if (last !== undefined && i - last < CFG.RV_REARM_BARS) {
+            stats.rv_blocked_rearm++;
+            rvEvents.push({ t: ctx[i].t, bar: i, kind: "rejected", setup: rvSig.setup, long: rvSig.long,
+              score: rvSig.score, reasons: ["duplicate"], level: rvSig.level });
+            stats.rv_rejects["duplicate"] = (stats.rv_rejects["duplicate"] || 0) + 1;
+            rvSig = null;
+          }
+        }
+      }
+      // دمج مرشحي المسارين — قاعدة الإضافة لا الاستبدال:
+      // مسار الاتجاه المعتمد له الأولوية دائماً حين يُصدر إشارة (المواصفة: لا تغيير للاتجاهي
+      // قبل مقارنة النتائج) والانعكاس يملأ الفراغات التي لا يغطيها الاتجاهي فقط
+      let chosen = null, chosenIsRv = false;
+      if (trendSig) { chosen = trendSig; if (rvSig) stats.rv_suppressed++; }
+      else if (rvSig) { chosen = rvSig; chosenIsRv = true; }
+      if (chosen) {
+        if (chosenIsRv) stats.rv_signals++; else stats.signals++;
+        chosen._bar = i;
+        if (chosen.style === "limit") stats.limit_placed++;
         if (state.trade !== null) {
-          // أثناء صفقة مفتوحة نهتم فقط بإشارات العكس A+
-          if (newSig.grade === "A+" && newSig.long !== state.trade.long) state.pending = newSig;
+          // أثناء صفقة مفتوحة نهتم فقط بإشارات العكس: A+ من الاتجاه، أو أي قبول انعكاسي معاكس،
+          // أو أي إشارة اتجاه معتمدة (A+/B) وهي صفقة انعكاس مفتوحة — الاتجاه المعتمد يتفوق على الانعكاس
+          const tradeIsRv = state.trade.grade === "RV" || state.trade.grade === "RC";
+          const canReverse = chosen.grade === "A+" || chosenIsRv ||
+            ((chosen.grade === "A+" || chosen.grade === "B") && tradeIsRv);
+          if (canReverse && chosen.long !== state.trade.long) state.pending = chosen;
+          else {
+            if (chosenIsRv) stats.rv_blocked_in_trade++; else stats.blocked_in_trade++;
+          }
         } else {
-          const cur = state.pending;
-          // استبدال الأمر المعلق فقط بإشارة معاكسة (لا نفس الاتجاه)
-          if (cur === null || newSig.long !== cur.long) state.pending = newSig;
+          state.pending = chosen;
         }
       }
     }
@@ -717,7 +842,7 @@ function runBacktest(ctx) {
     equityCurve[equityCurve.length - 1] = { t, eq: cashRef[0] };
   }
 
-  return { trades, equityCurve, stats, finalCash: cashRef[0] };
+  return { trades, equityCurve, stats, finalCash: cashRef[0], rvEvents };
 }
 
 // ═══════════════════════════════════ التقرير ════════════════════════════════
@@ -762,6 +887,12 @@ function report(res, ctx) {
   console.log(`مرفوضات البوابات : جلسة ${stats.blocked_session} | تبريد ${stats.blocked_cooldown} | وقف يومي ${stats.blocked_daily_stop} | حدود ${stats.blocked_limits} | وقف واسع/ضيق ${stats.blocked_sl_wide} | صفقة جارية ${stats.blocked_in_trade} | انفجار تقلب ${stats.blocked_spike}`);
   console.log(`خانق المخاطرة    : تقليلات ${stats.throttle_reductions}`);
   console.log(`حركات الوقف      : تعادل ${stats.be_moves} (منها انفجار ${stats.spike_bes}) | تحريك ${stats.trail_moves}`);
+  if (RV_ENABLED_ANY) {
+    console.log(line);
+    console.log(`محرك الانعكاس V2  : قبول ${stats.rv_signals} | مراقبة ${stats.rv_watch} | صفقات ${stats.rv_taken} (استعادة ${stats.reclaim_taken}) | رابحة ${stats.rv_wins} | صافي $${stats.rv_pnl.toFixed(2)} | عكس مراكز ${stats.rv_reverse_exits}`);
+    const rejStr = Object.entries(stats.rv_rejects).map(([k, v]) => `${k}=${v}`).join(" | ");
+    console.log(`مرفوضات الانعكاس  : تكرار مستوى ${stats.rv_blocked_rearm} | صفقة جارية ${stats.rv_blocked_in_trade} | مضغوط لصالح الاتجاهي ${stats.rv_suppressed}${rejStr ? " | " + rejStr : ""}`);
+  }
   console.log(line);
   if (trades.length) {
     console.log("آخر 10 صفقات:");
@@ -1051,6 +1182,12 @@ function exportJson(res, ctx, wf, mc, monthly, file) {
         days: DAYS, csv: !!CSV_OUT,
         wf_windows: WF_WINDOWS, wf_warmup: WF_WARMUP,
         mc_iterations: MC_ITERS, mc_seed: MC_SEED, no_cache: NO_CACHE,
+        // V2.0
+        no_trend: NO_TREND, no_reversal: NO_REVERSAL, no_reclaim: NO_RECLAIM,
+        rv_score_min: EMP.C.RV_SCORE_MIN, rv_watch_min: EMP.C.RV_WATCH_MIN,
+        rv_sl_buffer_atr: EMP.C.RV_SL_BUFFER_ATR, rv_risk_pct: EMP.C.RV_RISK_PCT,
+        rv_sweep_lookback: EMP.C.RV_SWEEP_LOOKBACK, rv_max_dist_atr: EMP.C.RV_MAX_DIST_ATR,
+        rv_rearm_bars: CFG.RV_REARM_BARS,
       },
     },
     summary: { ...summarizeTrades(res.trades, res.equityCurve) },
@@ -1087,6 +1224,18 @@ function exportJson(res, ctx, wf, mc, monthly, file) {
     daily_stop: res.stats.blocked_daily_stop, limits: res.stats.blocked_limits,
     sl_wide: res.stats.blocked_sl_wide, in_trade: res.stats.blocked_in_trade,
     spike: res.stats.blocked_spike,
+  };
+  // V2.0: كتلة محرك الانعكاس الكاملة + أحداث التشخيص
+  data.reversal = {
+    enabled: RV_ENABLED_ANY, no_trend: NO_TREND,
+    accepted_signals: res.stats.rv_signals, watch: res.stats.rv_watch,
+    taken: res.stats.rv_taken, reclaim_taken: res.stats.reclaim_taken,
+    wins: res.stats.rv_wins, pnl: +res.stats.rv_pnl.toFixed(2),
+    reverse_exits: res.stats.rv_reverse_exits,
+    blocked_rearm: res.stats.rv_blocked_rearm, blocked_in_trade: res.stats.rv_blocked_in_trade,
+    suppressed_by_trend: res.stats.rv_suppressed,
+    rejects: res.stats.rv_rejects,
+    events: res.rvEvents,
   };
   fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n", "utf-8");
   console.log(`\nحُفظت النتائج الكاملة (JSON): ${file} — ${data.trades.length} صفقة | ${data.monthly.length} شهر`);
