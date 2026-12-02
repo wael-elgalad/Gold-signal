@@ -2795,6 +2795,10 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       const roomNote = (s.room_r > 0 ? `مساحة الحركة ${s.room_r.toFixed(1)}R حتى أقرب مستوى معاكس` : "") +
         (s.cost_pct > 0 ? `${s.room_r > 0 ? " • " : ""}التكلفة ≈ ${s.cost_pct}% من الوقف` : "");
       const beRule = `لمس +${+beR.toFixed(2)}R (${fmt2(entryBase + (s.long ? beR : -beR) * s.sl_dist)}$) → انقل الستوب للدخول (${fmt2(entryBase)}$)`;
+      const stC = stateConf(s.long, s.setup); // تعلم ظلي: عرض ثقة الحالة فقط، لا قرار
+      const stChipLine = stC
+        ? `<div class="d-line a-note">ثقة الحالة (تعلم ظلي من سجل التدقيق): <b class="${stateLvlCls(stC.level)}">${Math.round(100 * stC.shrunk)}%</b> — ${stC.level} • n=${stC.n} • خام ${Math.round(100 * stC.raw)}% — استرشادية ولا تدخل القرار</div>`
+        : "";
       const factors = EMP.FACTOR_NAMES.map((name, i) => {
         const key = ["h4_trend", "h1_trend", "momentum", "adx", "liquidity", "structure", "volatility", "candle"][i];
         const val = (s.factors || {})[key] || 0;
@@ -2825,6 +2829,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         <div class="d-line">الأهداف: <b>${tps}</b></div>
         <div class="d-line">إدارة الصفقة: <b>${beRule}</b></div>
         ${roomNote ? `<div class="d-line a-note">${roomNote}</div>` : ""}
+        ${stChipLine}
         <div class="d-line" id="spreadLine"></div>
         <div class="factors">${factors}</div>
         <div class="calc">
@@ -4706,6 +4711,75 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     try { abRender(); } catch (e) { /* */ }
   }
 
+  // ═══ تعلم حالة السوق (ظلي) — إحصاء بايزي من سجل التدقيق، لا يدخل القرار نهائياً ═══
+  // خلاصة البحث (2026-12-02): انحدار لوجستي بتصدير متجدد على سنة كاملة (45 صفقة، 221 إشارة)
+  // أعطى AUC خارج العينة 0.345 — أسوأ من العشوائية — فالنماذج الخارقة مرفوضة بحجم العينة الحالي.
+  // هذه الطبقة إحصاء حالة بانكماش بايزي (K=8 نحو المعدل العام) لعرض ثقة كل حالة فقط.
+  // أي بوابة قرارية على هذه الأرقام تؤجل حتى ≥100 صفقة مدققة مع مراجعة موثقة (سكربت train_ml.py).
+  const STATE_K = 8, STATE_MIN_CHIP = 6;
+  function stateRecords() {
+    return Object.values(auditMap).filter((r) => !r.legacy && !r.variant && !r.bo && !r.shadow &&
+      r.filled && typeof r.rProxy === "number" && Number.isFinite(r.rProxy) &&
+      r.outcome !== "OPEN" && r.outcome !== "PENDING" && r.t >= Date.now() - 90 * 86400000);
+  }
+  function stateStats() {
+    const recs = stateRecords();
+    const gWins = recs.filter((r) => r.rProxy > 0).length;
+    const prior = recs.length ? gWins / recs.length : 0.5;
+    const mk = (keyFn) => {
+      const b = {};
+      for (const r of recs) {
+        const k = keyFn(r);
+        (b[k] = b[k] || []).push(r.rProxy);
+      }
+      return Object.entries(b).map(([k, arr]) => {
+        const n = arr.length, wins = arr.filter((v) => v > 0).length;
+        const shrunk = (wins + prior * STATE_K) / (n + STATE_K);
+        return { k, n, wins, raw: n ? wins / n : 0, shrunk, sumR: arr.reduce((a, v) => a + v, 0) };
+      }).sort((a, b) => b.n - a.n);
+    };
+    const ar = (s) => (EMP.SETUP_AR && EMP.SETUP_AR[s]) || s || "؟";
+    return { prior, n: recs.length,
+      dir: mk((r) => r.long ? "شراء" : "بيع"),
+      setup: mk((r) => ar(r.setup)),
+      combo: mk((r) => (r.long ? "شراء" : "بيع") + "·" + ar(r.setup)) };
+  }
+  function stateConf(long, setup) {
+    const st = stateStats();
+    if (!st.n) return null;
+    const ar = (EMP.SETUP_AR && EMP.SETUP_AR[setup]) || setup || "؟";
+    const find = (arr, k) => arr.find((x) => x.k === k);
+    let row = find(st.combo, (long ? "شراء" : "بيع") + "·" + ar);
+    if (!row || row.n < STATE_MIN_CHIP) row = find(st.dir, long ? "شراء" : "بيع");
+    if (!row) return null;
+    return { n: row.n, shrunk: row.shrunk, raw: row.raw,
+      level: row.shrunk >= 0.55 ? "قوية" : row.shrunk >= 0.45 ? "متوسطة" : "ضعيفة" };
+  }
+  const stateLvlCls = (lvl) => lvl === "قوية" ? "pos" : lvl === "ضعيفة" ? "neg" : "";
+  function stateHtmlBlock() {
+    const st = stateStats();
+    if (!st.n) return "";
+    const tbl = (title, arr) => {
+      const rows = arr.map((b) => `<tr>
+        <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25)">${b.k}</td>
+        <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right">${b.n}</td>
+        <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right">${Math.round(100 * b.raw)}%</td>
+        <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right" class="${b.shrunk >= 0.55 ? "pos" : b.shrunk < 0.45 ? "neg" : ""}"><b>${Math.round(100 * b.shrunk)}%</b></td>
+        <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25);direction:ltr;text-align:right" class="${b.sumR > 0 ? "pos" : "neg"}">${b.sumR > 0 ? "+" : ""}${fmt2(b.sumR)}R</td>
+        <td style="padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.25)">${b.shrunk >= 0.55 ? "قوية" : b.shrunk >= 0.45 ? "متوسطة" : "ضعيفة"}</td>
+      </tr>`).join("");
+      const heads = ["الحالة", "n", "ربح خام", "منكمش بايزياً", "ΣR", "الثقة"].map((h) =>
+        `<th style="text-align:right;padding:4px 6px;border-bottom:1px solid currentColor;opacity:.75">${h}</th>`).join("");
+      return `<div style="margin-top:8px"><b style="font-size:.8rem">${title}</b>
+        <table style="width:100%;border-collapse:collapse;font-size:.78rem"><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    };
+    return `<div class="a-note" style="grid-column:1/-1"><b>تعلم حالة السوق (ظلي)</b> — ` +
+      `يُعاد حسابه تلقائياً من سجل التدقيق عند كل تحديث: ربحية كل حالة منكمشة بايزياً نحو المعدل العام ` +
+      `(${Math.round(100 * st.prior)}% على ${st.n} صفقة، قوة الانكماش K=${STATE_K}) لتفادي الاستنتاج من عينات صغيرة. ` +
+      `الأرقام استرشادية فقط ولا تمنع ولا تخفّض أي إشارة — تفعيل أي بوابة قرارية يؤجل حتى ≥100 صفقة مدققة ومراجعة موثقة.</div>` +
+      tbl("حسب الاتجاه", st.dir) + tbl("حسب الإعداد", st.setup);
+  }
+
   function auditRender(log, dynOut) {
     const grid = $("audGrid"), drift = $("audDrift"), cnt = $("audCount"), ses = $("audSession");
     if (!grid) return;
@@ -4870,7 +4944,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       (m1windows
         ? `${m1windows} لمسة غامضة حُسمت بدقائق 1m من Bybit${m1amb ? ` — بقي ${m1amb} قرار «الوقف أولاً» داخل دقيقة واحدة (أدق حد ممكن دون Tick)` : ""}`
         : `لا لمسات غامضة في الفترة الحالية — عند تلاقي الوقف والهدف في شمعة M15 واحدة يُحسم الترتيب بدقائق 1m تلقائياً`) + `.</div>` +
-      sessionSplitNote + bandsHtml + boHtml + dynHtml;
+      sessionSplitNote + bandsHtml + boHtml + dynHtml + stateHtmlBlock();
     if (drift) {
       const nR = resolved.length, ciR = (m1 && nR) ? m1.wilson(wins.length, nR) : null;
       const refW = BACKTEST_REF.winRate;
