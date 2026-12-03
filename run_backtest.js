@@ -407,6 +407,7 @@ class Trade {
 function runBacktest(ctx) {
   const n = ctx.length;
   if (n < 300) throw new Error("بيانات غير كافية للاختبار (أقل من 300 شمعة)");
+  if (typeof EMP.rvResetSetups === "function") EMP.rvResetSetups(); // V2.1: دورة حياة نظيفة لكل تشغيل (Walk-Forward/MC)
 
   const o = ctx.map((r) => r.open);
   const h = ctx.map((r) => r.high);
@@ -429,6 +430,8 @@ function runBacktest(ctx) {
   // ═══ V2.0: حالة محرك الانعكاس في العدّاء ═══
   const rvEvents = [];              // سجل أحداث الانعكاس (قبول/مراقبة/رفض بأسباب) لتصدير JSON والتتبع
   const rvLevelLast = new Map();    // مستوى اصطياد مستعمل → فهرس الدخول (صفقة واحدة لكل مستوى)
+  const rvSetupPrev = new Map();    // V2.1: آخر حالة لكل Setup (فرصة) لكشف الانتقالات
+  const rvWatchSeen = new Set();    // V2.1: فرص Watch التي ظهرت — لقياس التحويل إلى دخول
   const stats = {
     signals: 0, blocked_session: 0, blocked_cooldown: 0, blocked_daily_stop: 0,
     blocked_spike: 0,
@@ -438,6 +441,9 @@ function runBacktest(ctx) {
     rv_signals: 0, rv_taken: 0, reclaim_taken: 0, rv_wins: 0, rv_pnl: 0.0,
     rv_watch: 0, rv_reverse_exits: 0, rv_blocked_rearm: 0, rv_blocked_in_trade: 0,
     rv_suppressed: 0, rv_rejects: {},
+    // V2.1: مقاييس دورة الحياة — إعادة الاختبار والتحويل والانتهاء دون دخول
+    rv_setups_expired: 0, rv_setups_invalidated: 0, rv_retest_entries: 0,
+    rv_watch_to_entry: 0, rv_waiting_bars: 0, rv_retest_signals: 0,
     tp_fills: [0, 0, 0, 0, 0], limit_placed: 0, limit_filled: 0, limit_expired: 0,
     limit_cancelled: 0, limit_no_session: 0, market_entries: 0,
     throttle_blocks: 0, throttle_reductions: 0,
@@ -507,6 +513,7 @@ function runBacktest(ctx) {
     // V2.0: مخاطرة الانعكاس تأتي من المحرك نفسه (0.25–0.50% حسب توافق الاتجاه الأكبر)،
     // وتخضع لنفس الخانق التكيفي والسقف المطلق
     const isRv = sig.grade === "RV" || sig.grade === "RC";
+    if (isRv && sig.retest) stats.rv_retest_entries++;   // V2.1: دخول بعد إعادة اختبار ناجحة
     let riskPct = isRv
       ? Math.min(isFinite(sig.risk_pct) ? sig.risk_pct : 0.004, CFG.MAX_RISK)
       : Math.min(sig.grade === "A+" ? CFG.RISK_APLUS : CFG.RISK_B, CFG.MAX_RISK);
@@ -766,22 +773,40 @@ function runBacktest(ctx) {
       let rvSig = null;
       if (RV_ENABLED_ANY) {
         const rvo = EMP.rvEvaluate(ctx, i);
+        // V2.1 — تتبّع انتقالات دورة حياة الفرص (counters + أحداث) عبر مقارنة اللقطات
+        for (const s of (rvo.setups || [])) {
+          const prev = rvSetupPrev.get(s.id);
+          if (prev !== undefined && prev !== s.state) {
+            if (s.state === "SETUP_EXPIRED") stats.rv_setups_expired++;
+            if (s.state === "INVALIDATED") stats.rv_setups_invalidated++;
+            rvEvents.push({ t: ctx[i].t, bar: i, kind: "setup", id: s.id, long: s.long,
+              prev_state: prev, state: s.state, reason: s.reason, bars_left: s.bars_left });
+          }
+          if (s.state === "WAITING_FOR_RETEST") stats.rv_waiting_bars++;
+          rvSetupPrev.set(s.id, s.state);
+        }
         // أحداث التشخيص: الأطراف التي فيها اصطياد/استعادة صالح فقط (وإلا لُوثّ السجل بلا فائدة)
         for (const rec of (rvo.diag || [])) {
           if (!rec.sweepOk || rec.ok) continue;   // المؤهلة تُسجّل أدناه كقبول/مراقبة
           rvEvents.push({ t: ctx[i].t, bar: i, kind: "rejected", setup: rec.setup, long: rec.long,
-            score: rec.score, reasons: rec.reasons.slice() });
+            score: rec.score, reasons: rec.reasons.slice(), setup_id: rec.setupId || null });
           for (const rs of rec.reasons) stats.rv_rejects[rs] = (stats.rv_rejects[rs] || 0) + 1;
         }
         if (rvo.accepted) {
           rvSig = rvo.accepted;
+          if (rvSig.setup_id && rvWatchSeen.has(rvSig.setup_id)) stats.rv_watch_to_entry++; // مراقبة → دخول
+          if (rvSig.retest) stats.rv_retest_signals++;
           rvEvents.push({ t: ctx[i].t, bar: i, kind: "accepted", setup: rvSig.setup, long: rvSig.long,
             score: rvSig.score, level: rvSig.level, close: rvSig.close, sl: rvSig.sl_ref,
-            tp_r: rvSig.tp_r.slice(), risk_pct: rvSig.risk_pct, parts: rvSig.parts });
+            tp_r: rvSig.tp_r.slice(), risk_pct: rvSig.risk_pct, parts: rvSig.parts,
+            setup_id: rvSig.setup_id, entry_ref: rvSig.entry_ref, entry_ref_kind: rvSig.entry_ref_kind,
+            retest: !!rvSig.retest, setup_state: rvSig.setup_state });
         } else if (rvo.watch) {
           stats.rv_watch++;
+          if (rvo.watch.setup_id) rvWatchSeen.add(rvo.watch.setup_id);
           rvEvents.push({ t: ctx[i].t, bar: i, kind: "watch", setup: rvo.watch.setup, long: rvo.watch.long,
-            score: rvo.watch.score, level: rvo.watch.level, close: rvo.watch.close });
+            score: rvo.watch.score, level: rvo.watch.level, close: rvo.watch.close,
+            setup_id: rvo.watch.setup_id, gap: rvo.watch.gap });
         }
         if (rvo.reclaim_dropped) stats.rv_suppressed++;
         // صفقة واحدة لكل مستوى: إعادة التسليح بعد RV_REARM_BARS شمعة
@@ -1234,6 +1259,10 @@ function exportJson(res, ctx, wf, mc, monthly, file) {
     reverse_exits: res.stats.rv_reverse_exits,
     blocked_rearm: res.stats.rv_blocked_rearm, blocked_in_trade: res.stats.rv_blocked_in_trade,
     suppressed_by_trend: res.stats.rv_suppressed,
+    // V2.1: مقاييس دورة الحياة — الاكتشاف المبكر وإعادة الاختبار والانتهاء دون دخول
+    setups_expired: res.stats.rv_setups_expired, setups_invalidated: res.stats.rv_setups_invalidated,
+    waiting_bars: res.stats.rv_waiting_bars, retest_signals: res.stats.rv_retest_signals,
+    retest_entries: res.stats.rv_retest_entries, watch_to_entry: res.stats.rv_watch_to_entry,
     rejects: res.stats.rv_rejects,
     events: res.rvEvents,
   };

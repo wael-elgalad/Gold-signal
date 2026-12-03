@@ -586,6 +586,13 @@ section.card,#decision{scroll-margin-top:60px}
                                  // يتأكد بشمعتين فقط ثم يُلمس فوراً (بوابة 12 شمعة كانت تفوّت قيعان V)
     RV_RISK_PCT: 0.005,          // مخاطرة الانعكاس الأساسية (0.50% من Equity) — تُضرب بمضاعف الاتجاه الأكبر
     RV_REARM_BARS: 16,           // إعادة تسليح مستوى الاصطياد بعد صفقة (4 ساعات) — صفقة واحدة لكل مستوى
+    // ═══ V2.1 — Early Reversal & Smart Retest ═══
+    RV_WATCH_MAX_BARS: 24,       // أقصى عمر فرصة انعكاس من لحظة الاصطياد قبل انتهائها (6 ساعات)
+    RV_RETEST_MAX_BARS: 12,      // أقصى انتظار لإعادة اختبار منطقة الدخول بعد الابتعاد (3 ساعات)
+    RV_RETEST_TOL_ATR: 0.35,     // سماحية العودة إلى منطقة إعادة الاختبار حول المرجع الهيكلي
+    RV_DISP_BODY_ATR: 1.0,       // شمعة Displacement: جسم ≥ 1.0 ATR باتجاه الانعكاس وإغلاق في الثلث القوي
+    RV_INTERNAL_MSS: true,       // تأكيد مبكر: كسر محور مؤكد قريب من منطقة الانعكاس بعد الاصطياد — بديل أبكر عن كسر السوينج الكبير
+    RV_FVG_MIN_ATR: 0.15,        // أقل فجوة قيمة عادلة (FVG) تصلح منطقة إعادة اختبار
   };
   const FACTOR_NAMES = ["اتجاه H4", "اتجاه H1", "الزخم", "قوة الاتجاه ADX",
     "السيولة", "هيكل السوق", "ملاءمة التقلب", "شمعة التأكيد"];
@@ -600,7 +607,11 @@ section.card,#decision{scroll-margin-top:60px}
     no_sweep: "لا اصطياد سيولة صالح (No Liquidity Sweep)", no_mss: "لا كسر هيكل CHoCH/BOS بعد الاصطياد",
     mss_before_sweep: "كسر الهيكل سبق الاصطياد — الترتيب الزمني مكسور",
     sweep_invalidated: "الاستعادة فشلت — الإغلاق عاد خلف مستوى الاصطياد",
-    entry_far: "الدخول بعيد عن مستوى الإعداد (Entry Too Far)",
+    entry_far: "الدخول بعيد عن مستوى الإعداد (Entry Too Far — إصدار قديم)",
+    entry_too_far: "السعر ابتعد عن منطقة الدخول — تُحدَّث المرجعية أو يُنتظر إعادة الاختبار (Entry Too Far)",
+    waiting_retest: "في انتظار إعادة اختبار منطقة الدخول (Waiting For Retest)",
+    setup_expired: "انتهت صلاحية الفرصة دون تأكيد أو إعادة اختبار (Setup Expired)",
+    invalidated: "أُلغي السيناريو — الإغلاق عاد خلف مدى الاصطياد أو ظهر Sweep جديد (Invalidated)",
     sl_cap: "الوقف أوسع من الحد (Stop Loss Too Wide)", cost: "التكاليف تلتهم وقفاً ضيقاً",
     room: "المساحة لا تحقق 1.5R (Risk/Reward Below Minimum)",
     duplicate: "إعداد مكرر لنفس المستوى (Duplicate Setup)",
@@ -1633,6 +1644,187 @@ section.card,#decision{scroll-margin-top:60px}
     }
   }
 
+  // ═════════════ V2.1 — Early Reversal & Smart Retest ═════════════
+  // الهدف: اكتشاف الانعكاس في مرحلة مبكرة (فور الاصطياد) ثم انتظار تأكيد قريب ومنطقي،
+  // بدل اكتشافه بعد فوات المسافة. تطوير للمحرك القائم — لا مسار موازٍ جديد.
+
+  // أسماء الحالات بالعربية — دورة حياة الفرصة الكاملة
+  const RV_STATES_AR = { SWEEP_DETECTED: "اصطياد مرصود", REVERSAL_WATCH: "مراقبة انعكاس",
+    MSS_CONFIRMED: "كسر هيكل مؤكد", WAITING_FOR_RETEST: "بانتظار إعادة الاختبار",
+    ENTRY_READY: "الدخول جاهز", TRADE_ACCEPTED: "صفقة مقبولة", SETUP_EXPIRED: "انتهت الصلاحية",
+    INVALIDATED: "ملغى هيكلياً" };
+  const RV_PARTS_AR = { sweep: "اصطياد السيولة", mss: "كسر الهيكل", displacement: "Displacement",
+    level: "جودة المستوى", candle: "شمعة التأكيد", exhaustion: "ضعف الحركة السابقة", room: "مساحة الهدف" };
+
+  // فرصة واحدة نشطة لكل اتجاه — تُحدَّث على كل شمعة مغلقة في الوضع الحي/التدقيق فقط
+  let rvSetups = [], rvSetupSeq = 0;
+  function rvResetSetups() { rvSetups = []; rvSetupSeq = 0; }
+  function rvSetupGet(long) { for (const s of rvSetups) if (s.long === long) return s; return null; }
+  // لقطة للواجهة وJSON — كائنات جديدة لا مراجع حية
+  function rvSetupsPub() {
+    return rvSetups.map((s) => ({ id: s.id, long: s.long, state: s.state,
+      state_ar: RV_STATES_AR[s.state] || s.state, reason: s.reason || null,
+      lvl: s.lvl, ext: s.ext, level_score: s.levelScore, born_t: s.bornT,
+      bars_left: s.barsLeft, anchor: s.anchor ? s.anchor.level : null,
+      anchor_kind: s.anchor ? s.anchor.kind : null, ref_kind: s.refKind || null,
+      retests: s.retests || 0 }));
+  }
+
+  // شمعة Displacement باتجاه الانعكاس: جسم ≥ RV_DISP_BODY_ATR × ATR وإغلاق في الثلث القوي من المدى
+  function rvDispCandle(row, long) {
+    const body = Math.abs(row.close - row.open), rng = row.high - row.low, a = row.atr;
+    if (isN(a) || a <= 0 || !(rng > 0)) return false;
+    if (long) return row.close > row.open && body >= C.RV_DISP_BODY_ATR * a && (row.close - row.low) / rng >= 0.55;
+    return row.close < row.open && body >= C.RV_DISP_BODY_ATR * a && (row.high - row.close) / rng >= 0.55;
+  }
+
+  // تأكيد مبكر عبر الهيكل الداخلي: كسر محور مؤكد قريب من منطقة الانعكاس (≤ 2.5 ATR من المستوى)
+  // بإغلاق قوي، وتقاطع حديث (الإغلاق السابق كان خلفه) — لا تسريب مستقبل: المحاور مؤكدة بإزاحة PIVOT_RIGHT
+  function rvInternalBreak(ctx, i, long, a, lvl) {
+    const row = ctx[i], prev = i > 0 ? ctx[i - 1] : null;
+    if (!prev || C.RV_INTERNAL_MSS === false) return null;
+    const P = long ? row.last_pv_high : row.last_pv_low;
+    if (isN(P) || Math.abs(P - lvl) > 2.5 * a) return null;
+    const rng = row.high - row.low;
+    if (!(rng > 0)) return null;
+    if (long) {
+      if (row.close > P + 0.05 * a && prev.close <= P && (row.close - row.low) / rng >= 0.55)
+        return { level: P, kind: "internal" };
+    } else {
+      if (row.close < P - 0.05 * a && prev.close >= P && (row.high - row.close) / rng >= 0.55)
+        return { level: P, kind: "internal" };
+    }
+    return null;
+  }
+
+  // أحدث فجوة قيمة عادلة من شموع مغلقة بالكامل — منطقة إعادة اختبار مرشحة بلا تسريب
+  function rvFvg(ctx, i, long, a) {
+    for (const j of [i, i - 1]) {
+      if (j < 2) continue;
+      const c1 = ctx[j - 2], c3 = ctx[j];
+      if (long) {
+        if (c3.low > c1.high + C.RV_FVG_MIN_ATR * a) return { lo: c1.high, hi: c3.low, bar: j };
+      } else {
+        if (c1.low > c3.high + C.RV_FVG_MIN_ATR * a) return { lo: c3.high, hi: c1.low, bar: j };
+      }
+    }
+    return null;
+  }
+
+  // المرجع الهيكلي الأقرب للسعر: مستوى الاصطياد متاح دائماً، وتحدّثه بنية أحدث (مرساة كسر
+  // داخلي / FVG / مستوى استعادة) إن كانت أقرب — بلا مطاردة: بوابة المسافة تُقاس على المرجع نفسه
+  function rvEntryRef(st, row, a, long, lvl) {
+    const cands = [{ level: lvl, kind: "sweep" }];
+    if (st) {
+      if (st.anchor && st.anchor.level != null && !isN(st.anchor.level))
+        cands.push({ level: st.anchor.level, kind: st.anchor.kind });
+      if (st.fvg) cands.push({ level: long ? st.fvg.hi : st.fvg.lo, kind: "fvg" });
+    }
+    let best = null;
+    for (const c of cands) {
+      if (isN(c.level) || !isFinite(c.level)) continue;
+      const side = long ? c.level <= row.close + 0.10 * a : c.level >= row.close - 0.10 * a;
+      if (!side) continue;
+      const d = Math.abs(row.close - c.level);
+      if (best === null || d < best.d) best = { level: c.level, kind: c.kind, d };
+    }
+    return best;
+  }
+
+  // عجز الدرجة: النقاط المفقودة للقبول مفككة — ماذا فشل بالتحديد ولماذا لا تعوّضه الدرجة
+  function rvScoreGap(score, parts) {
+    if (!parts || score >= C.RV_SCORE_MIN) return null;
+    const maxes = { sweep: 25, mss: 22, displacement: 3, level: 15, candle: 15, exhaustion: 10, room: 10 };
+    const items = [];
+    for (const k of Object.keys(maxes)) {
+      const got = parts[k] || 0, miss = maxes[k] - got;
+      if (miss > 0) items.push({ key: k, key_ar: RV_PARTS_AR[k] || k, got, max: maxes[k], missing: miss });
+    }
+    items.sort((x, y) => y.missing - x.missing);
+    return { to_accept: Math.max(0, C.RV_SCORE_MIN - score), items };
+  }
+
+  // المرحلة أ — ضمان/تحديث إعداد الفرصة من الاصطياد (تُستدعى قبل بوابات الدخول)
+  function rvSetupEnsure(ctx, i, long, rec, swAgo, swExt, swLvl) {
+    const row = ctx[i], a = row.atr;
+    let st = rvSetupGet(long);
+    if (rec.sweepOk) {
+      // Sweep جديد على مستوى مختلف يستبدل السيناريو القديم (تحديث حالة الفرصة بصورة صحيحة)
+      if (st === null || (swAgo === 0 && Math.abs(swLvl - st.lvl) > 0.15 * a && i - st.bornBar > 2)) {
+        if (st !== null) { st.state = "INVALIDATED"; st.reason = "new_sweep"; }
+        st = { id: "RV" + (++rvSetupSeq) + (long ? "L" : "S"), long, lvl: swLvl, ext: swExt,
+          bornBar: i, bornT: row.t, state: "SWEEP_DETECTED", reason: "sweep_detected",
+          levelScore: rvLevelScore(row, long, swLvl, a), anchor: null, fvg: null,
+          mssKind: null, retestDeadline: null, retests: 0, barsLeft: C.RV_WATCH_MAX_BARS };
+        rvSetups.push(st);
+        if (rvSetups.length > 8) rvSetups = rvSetups.slice(-8);
+      } else {
+        st.ext = long ? Math.min(st.ext, swExt) : Math.max(st.ext, swExt); // تعمّق الاصطياد يُحدَّث
+      }
+    }
+    return st;
+  }
+
+  // المرحلة ب — تقدّم دورة الحياة بعد اكتمال تقييم المسار على الشمعة المغلقة
+  function rvSetupAdvance(ctx, i, long, rec, mssInfo) {
+    const row = ctx[i], a = row.atr;
+    const st = rvSetupGet(long);
+    if (st === null) return;
+    rec.setupId = st.id;
+    const dead = st.state === "SETUP_EXPIRED" || st.state === "INVALIDATED" || st.state === "TRADE_ACCEPTED";
+    st.barsLeft = Math.max(0, C.RV_WATCH_MAX_BARS - (i - st.bornBar));
+    if (dead) { rec.setupState = st.state; return; }
+    // إبطال هيكلي: الإغلاق عاد خلف مدى الاصطياد
+    if (long ? row.close < st.ext - 0.05 * a : row.close > st.ext + 0.05 * a) {
+      st.state = "INVALIDATED"; st.reason = "close_beyond_sweep_ext";
+      rec.setupState = st.state; rec.reasons.push("invalidated"); return;
+    }
+    // انتهاء العمر
+    if (i - st.bornBar > C.RV_WATCH_MAX_BARS) {
+      st.state = "SETUP_EXPIRED"; st.reason = "watch_timeout";
+      rec.setupState = st.state; rec.reasons.push("setup_expired"); return;
+    }
+    // تأكيد بنيوي — يحدّث المرساة عند ظهور بنية أحدث وأقرب (تحديث مرجع الدخول المصرّح به)
+    if (mssInfo) {
+      const lvlOk = mssInfo.level != null && !isN(mssInfo.level);
+      const closer = lvlOk && st.anchor !== null &&
+        Math.abs(row.close - mssInfo.level) < Math.abs(row.close - st.anchor.level);
+      if (lvlOk && (st.anchor === null || closer)) st.anchor = { level: mssInfo.level, kind: mssInfo.kind, bar: i };
+      if (st.state === "SWEEP_DETECTED" || st.state === "REVERSAL_WATCH") {
+        st.state = "MSS_CONFIRMED"; st.reason = mssInfo.kind; st.mssKind = mssInfo.kind;
+      } else if (st.state === "WAITING_FOR_RETEST" && closer) {
+        st.state = "MSS_CONFIRMED"; st.reason = "anchor_updated"; st.mssKind = mssInfo.kind;
+        st.retestDeadline = null; // مرجع جديد → نافذة إعادة اختبار جديدة
+      }
+    }
+    // أحدث FVG كمرساة إضافية
+    if (st.fvg === null && (st.state === "MSS_CONFIRMED" || st.state === "ENTRY_READY")) {
+      const f = rvFvg(ctx, i, long, a);
+      if (f) st.fvg = f;
+    }
+    // المرجع الحالي والقرب منه
+    const ref = rvEntryRef(st, row, a, long, st.lvl);
+    st.refKind = ref ? ref.kind : null;
+    if (ref !== null) {
+      const distA = Math.abs(row.close - ref.level) / a;
+      if (distA <= C.RV_MAX_DIST_ATR) {
+        if (st.state === "WAITING_FOR_RETEST") {
+          st.state = "ENTRY_READY"; st.reason = "retest_filled"; st.retests++;
+        } else if (st.state === "MSS_CONFIRMED") {
+          st.state = "ENTRY_READY"; st.reason = "price_at_ref";
+        }
+      } else if (st.state === "MSS_CONFIRMED" || st.state === "ENTRY_READY") {
+        st.state = "WAITING_FOR_RETEST"; st.reason = "entry_too_far";
+        if (st.retestDeadline === null) st.retestDeadline = i + C.RV_RETEST_MAX_BARS;
+      }
+      if (st.state === "WAITING_FOR_RETEST" && st.retestDeadline !== null && i > st.retestDeadline) {
+        st.state = "SETUP_EXPIRED"; st.reason = "retest_timeout";
+        rec.setupState = st.state; rec.reasons.push("setup_expired"); return;
+      }
+    }
+    rec.setupState = st.state;
+  }
+
   // خطة الانعكاس: الوقف من قاع/قمة الاصطياد نفسه ± هامش قابل للضبط (RV_SL_BUFFER_ATR)،
   // بوابات التكلفة والمساحة مشتركة مع الاتجاهي لكن بحد مساحة 1.5R (مطلب الانعكاس)،
   // وأهداف هيكلية: TP1=1R (تعادل)، TP2=2R/مستوى السيولة التالي، TP3=3R/التالي — تُقصّ قبل المستوى المعاكس
@@ -1684,26 +1876,68 @@ section.card,#decision{scroll-margin-top:60px}
       if (long && C.RV_BUY_ENABLED === false) continue;
       if (!long && C.RV_SELL_ENABLED === false) continue;
       const rec = { long, setup: long ? "RV_BUY" : "RV_SELL", score: 0, reasons: [], ok: false, parts: null };
-      const swAgo = long ? row.sweep_sell : row.sweep_buy;
-      const swExt = long ? row.sweep_sell_ext : row.sweep_buy_ext;
-      const swLvl = long ? row.sweep_sell_lvl : row.sweep_buy_lvl;
-      // المرحلة 2 — Sweep صالح خلال نافذة الانعكاس (إلزامي لا يعوّضه Score)
-      if (isN(swAgo) || isN(swLvl) || swAgo > C.RV_SWEEP_LOOKBACK) {
-        rec.reasons.push("no_sweep"); rec.sweepOk = false;
-      } else {
+      let swAgo = long ? row.sweep_sell : row.sweep_buy;
+      let swExt = long ? row.sweep_sell_ext : row.sweep_buy_ext;
+      let swLvl = long ? row.sweep_sell_lvl : row.sweep_buy_lvl;
+      // المرحلة 2 — Sweep صالح خلال نافذة الانعكاس (إلزامي لا يعوّضه Score).
+      // V2.1 — استثناء WAIT FOR RETEST: فرصة حية بانتظار إعادة الاختبار (تأكيد بنيوي مخزّن)
+      // تُقيَّم من إعدادها المخزَّن حتى بعد انقضاء نافذة الاصطياد الطازج — ضمن عمر الفرصة المحدود
+      const freshSweep = !(isN(swAgo) || isN(swLvl) || swAgo > C.RV_SWEEP_LOOKBACK);
+      if (freshSweep) {
         rec.sweepOk = true; rec.score = 25;
-        // المرحلة 3 — MSS بعد الاصطياد (إلزامي)
+      } else {
+        const stW = live ? rvSetupGet(long) : null;
+        const alive = stW !== null && (stW.state === "MSS_CONFIRMED" || stW.state === "WAITING_FOR_RETEST" || stW.state === "ENTRY_READY");
+        if (alive) {
+          rec.sweepOk = true; rec.viaRetest = true; rec.score = 25;
+          swAgo = i - stW.bornBar; swExt = stW.ext; swLvl = stW.lvl;
+        } else {
+          rec.reasons.push("no_sweep"); rec.sweepOk = false;
+        }
+      }
+      if (rec.sweepOk) {
+        // V2.1 — إعداد دورة الحياة يُضمن مبكراً كي يتاح مرجع الدخول المُحدَّث لكل البوابات
+        const st = live ? (rec.viaRetest ? rvSetupGet(long) : rvSetupEnsure(ctx, i, long, rec, swAgo, swExt, swLvl)) : null;
+        // المرحلة 3 (V2.1) — تأكيد بنيوي بعد الاصطياد: رئيسي (BOS/CHoCH) أو مبكر
+        // (كسر هيكل داخلي قريب على مستوى مميز) — الأبكر يعطي نقاط كسر أقل بشفافية
+        const reclaimOk = long ? row.close > swLvl : row.close < swLvl;
         const mss = rvMss(row, long, swAgo);
-        if (!mss) { rec.reasons.push("no_mss"); }
-        else if (!mss.afterSweep) { rec.reasons.push("mss_before_sweep"); }
+        // بوابة جودة التأكيد المبكر: الكسر الداخلي يُقبل فقط على مستوى مميز (H1/H4/يومي/جلسة/متساوي ≥ 9)
+        // — كي لا تدخل شمعة قوية على مستوى M15 عشوائي — والـ Displacement وحده لا يصلح دخولاً (لا يُنتج mssInfo):
+        // يعمل كسلك بونص درجة مع كسر حقيقي، وتقدّم في دورة الحياة فقط
+        const lvlGate = rvLevelScore(row, long, swLvl, a);
+        const ib = reclaimOk && lvlGate >= 9 ? rvInternalBreak(ctx, i, long, a, swLvl) : null;
+        const disp = reclaimOk ? rvDispCandle(row, long) : false;
+        let mssInfo = null;
+        if (mss && mss.afterSweep) {
+          const dispAtMss = (i - mss.ago) >= 0 ? rvDispCandle(ctx[i - mss.ago], long) : false;
+          mssInfo = { kind: "mss", full: true, level: null, ago: mss.ago, disp: dispAtMss };
+        } else if (ib) {
+          mssInfo = { kind: "internal", full: false, level: ib.level, ago: 0, disp };
+        }
+        // V2.1 — فرصة بانتظار إعادة الاختبار: التأكيد البنيوي سبق وخُزّن في الإعداد، فالعودة
+        // إلى منطقة الدخول (مرساة MSS الداخلية أو FVG) تُؤهّل للدخول حتى لو تجاوز كسر الهيكل
+        // نافذة البحث الحديثة — هذا هو مسار WAIT FOR RETEST بمهلته المحدودة
+        if (mssInfo === null && reclaimOk && st !== null &&
+            (st.state === "MSS_CONFIRMED" || st.state === "WAITING_FOR_RETEST" || st.state === "ENTRY_READY")) {
+          mssInfo = { kind: "retest", full: false, level: st.anchor ? st.anchor.level : null, ago: -1, disp: false };
+        }
+        rec.mssInfo = mssInfo || null;
+        if (!mssInfo) { rec.reasons.push("no_mss"); }
+        else if (!reclaimOk) { rec.reasons.push("sweep_invalidated"); }
         else {
-          rec.score += 25;
-          // المرحلة 4 — الاستعادة ما زالت قائمة: الإغلاق الحالي في الجهة الصحيحة من المستوى
-          const reclaimOk = long ? row.close > swLvl : row.close < swLvl;
-          if (!reclaimOk) { rec.reasons.push("sweep_invalidated"); }
-          // مضاد الملاحقة: أقصى ابتعاد عن مستوى الاصطياد
-          else if (Math.abs(row.close - swLvl) / a > C.RV_MAX_DIST_ATR) { rec.reasons.push("entry_far"); }
-          else {
+          // V2.1 — مرجع الدخول: أقرب بنية صالحة (مستوى الاصطياد أو مرساة أحدث وأقرب).
+          // البعد عن مستوى الاصطياد وحده لا يقتل الفرصة: تُعاد المرساة إلى بنية أحدث وأقرب،
+          // وإلا تنتقل الفرصة إلى WAITING_FOR_RETEST ضمن مهلة محدودة ثم تنتهي.
+          const ref = rvEntryRef(st, row, a, long, swLvl);
+          const distA = ref ? Math.abs(row.close - ref.level) / a : Infinity;
+          if (distA > C.RV_MAX_DIST_ATR) {
+            // مضاد الملاحقة: انتقال صريح إلى انتظار إعادة الاختبار (لا حذف فوري ولا مطاردة)
+            const transitioning = st === null || st.state !== "WAITING_FOR_RETEST";
+            rec.reasons.push(transitioning ? "entry_too_far" : "waiting_retest");
+            rec.waiting = true;
+          } else {
+            rec.entryRef = ref.level; rec.entryRefKind = ref.kind;
             const plan = buildReversalPlan(row, a, long, swExt);
             if (!plan) { rec.reasons.push(planReject || "plan"); }
             else {
@@ -1712,14 +1946,21 @@ section.card,#decision{scroll-margin-top:60px}
               const exN = rvExhaustion(ctx, i, long);
               const exS = exN >= 2 ? 10 : (exN === 1 ? 5 : 0);
               const roomS = plan.roomR === null ? 10 : (plan.roomR >= 2.5 ? 10 : (plan.roomR >= 1.8 ? 6 : 2));
-              rec.score += lvlS + cdS + exS + roomS;
-              rec.parts = { sweep: 25, mss: 25, level: lvlS, candle: cdS, exhaustion: exS, room: roomS };
+              // V2.1 — كسر الهيكل 22 والكامل فوق المبكر، وDisplacement كعنصر مستقل 3 نقاط
+              const mssS = mssInfo.full ? 22 : 18;
+              const dispS = mssInfo.disp || (mssInfo.full && mssInfo.disp) ? 3 : 0;
+              rec.score += mssS + dispS + lvlS + cdS + exS + roomS;
+              rec.parts = { sweep: 25, mss: mssS, displacement: dispS, level: lvlS,
+                candle: cdS, exhaustion: exS, room: roomS };
               rec.exhaustion = exN;
+              rec.entryAfterRetest = !!(st && st.state === "ENTRY_READY" && st.retests > 0);
               rec.ok = true;
               rec.plan = plan;
             }
           }
         }
+        // دورة حياة الفرصة — الوضع الحي/التدقيق فقط (لا تشويش على سجلات noGates التاريخية)
+        if (live) rvSetupAdvance(ctx, i, long, rec, mssInfo);
       }
       recs.push(rec);
     }
@@ -1739,6 +1980,10 @@ section.card,#decision{scroll-margin-top:60px}
         room_r: best.plan.roomR === null ? null : +best.plan.roomR.toFixed(2),
         cost_pct: best.plan.costPct, htf_mult: mult,
         risk_pct: +(C.RV_RISK_PCT * mult).toFixed(4),
+        setup_id: best.setupId || null, setup_state: best.setupState || null,
+        entry_ref: best.entryRef != null && !isN(best.entryRef) ? +best.entryRef.toFixed(2) : null,
+        entry_ref_kind: best.entryRefKind || "sweep",
+        retest: !!best.entryAfterRetest, gap: rvScoreGap(best.score, best.parts),
       };
       if (live && gateCfg.news && newsInfo(row.t + 900000).active) {
         best.reasons.push("news");
@@ -1759,7 +2004,8 @@ section.card,#decision{scroll-margin-top:60px}
   }
 
   // مسار الاستعادة المستقل (Reclaim): كسر مستوى تجمع بإغلاق ثم عودة الإغلاق خلفه بلا عمق اصطياد إلزامي،
-  // يليه تأكيد (كسر هيكل بعد الاستعادة أو شمعة قوية). الوقف خلف مدى الكسر ± الهامش.
+  // يليه تأكيد (كسر هيكل بعد الاستعادة أو تأكيد مبكر داخلي/Displacement أو شمعة قوية على مستوى مميز).
+  // الوقف خلف مدى الكسر ± الهامش.
   function evaluateReclaim(ctx, i, opts) {
     const row = ctx[i];
     const out = { t: row.t, accepted: null, watch: null, diag: [] };
@@ -1782,34 +2028,76 @@ section.card,#decision{scroll-margin-top:60px}
         rec.reasons.push("no_sweep"); rec.sweepOk = false;   // لا حدث استعادة صالح
       } else {
         rec.sweepOk = true; rec.score = 25;
+        // V2.1 — إعداد دورة الحياة لمسار الاستعادة: يشارك إعداد الاتجاه إن وُجد،
+        // ومستوى الاستعادة الحديث يصبح مرساة مرشحة
+        let st = null;
+        if (live) {
+          st = rvSetupGet(long);
+          if (st === null) st = rvSetupEnsure(ctx, i, long, rec, rcAgo, rcExt, rcLvl);
+          else if (rcAgo <= 1 && !isN(rcLvl) && isFinite(rcLvl) &&
+              (st.anchor === null || Math.abs(row.close - rcLvl) < Math.abs(row.close - st.anchor.level))) {
+            st.anchor = { level: rcLvl, kind: "reclaim", bar: i };
+          }
+        }
         const mss = rvMss(row, long, rcAgo);
         const cdS0 = rvConfirmCandle(row, long);
         // جودة المستوى تُحسب هنا: الاستعادة الضعيفة (بدون كسر هيكل) تُقبل فقط على مستوى
         // مميز H1/H4/يومي/جلسة/متساوي (≥ 9) — استعادة شمعة M15 عشوائية بشمعة عادية تُرفض
         const lvlS0 = rvLevelScore(row, long, rcLvl, a);
-        const confirmOk = (mss && mss.afterSweep) || (cdS0 >= 9 && lvlS0 >= 9);
-        if (!confirmOk) { rec.reasons.push("no_mss"); }
+        // V2.1 — تأكيدات الاستعادة بالترتيب: كسر رئيسي بعد الاستعادة → كسر داخلي مبكر →
+        // شمعة قوية على مستوى مميز (المكافئ البنيوي) — لا دخول من إغلاق عائد عشوائي
+        const ib2 = rvInternalBreak(ctx, i, long, a, rcLvl);
+        const disp2 = rvDispCandle(row, long);
+        let mssInfo = null, mssS = 0;
+        if (mss && mss.afterSweep) {
+          const dispAtMss = (i - mss.ago) >= 0 ? rvDispCandle(ctx[i - mss.ago], long) : false;
+          mssInfo = { kind: "mss", full: true, level: null, ago: mss.ago, disp: dispAtMss };
+          mssS = 22;
+        } else if (ib2) {
+          mssInfo = { kind: "internal", full: false, level: ib2.level, ago: 0, disp: disp2 };
+          mssS = 18;
+        } else if (cdS0 >= 12 && lvlS0 >= 15) {
+          // المكافئ البنيوي مشدّد (V2.1): شمعة قوية جداً على مستوى مميز H4/يومي/جلسة/متساوي فقط
+          mssInfo = { kind: "quality", full: false, level: null, ago: 0, disp: disp2 };
+          mssS = 16;
+        }
+        rec.mssInfo = mssInfo;
+        if (mssInfo === null) { rec.reasons.push("no_mss"); }
         else {
           const reclaimOk = long ? row.close > rcLvl : row.close < rcLvl;
           if (!reclaimOk) { rec.reasons.push("sweep_invalidated"); }
-          else if (Math.abs(row.close - rcLvl) / a > C.RV_MAX_DIST_ATR) { rec.reasons.push("entry_far"); }
           else {
-            const plan = buildReversalPlan(row, a, long, rcExt);
-            if (!plan) { rec.reasons.push(planReject || "plan"); }
-            else {
-              const lvlS = lvlS0;   // حُسبت أعلاه في بوابة التأكيد
-              const cdS = Math.max(cdS0, 3);
-              const exN = rvExhaustion(ctx, i, long);
-              const exS = exN >= 2 ? 10 : (exN === 1 ? 5 : 0);
-              const roomS = plan.roomR === null ? 10 : (plan.roomR >= 2.5 ? 10 : (plan.roomR >= 1.8 ? 6 : 2));
-              rec.score += (mss && mss.afterSweep ? 25 : 12) + lvlS + cdS + exS + roomS;
-              rec.parts = { sweep: 25, mss: mss && mss.afterSweep ? 25 : 12, level: lvlS, candle: cdS, exhaustion: exS, room: roomS };
-              rec.exhaustion = exN;
-              rec.ok = true;
-              rec.plan = plan;
+            // V2.1 — مضاد الملاحقة على المرجع الهيكلي الأقرب (نفس منطق مسار الانعكاس)
+            const ref = rvEntryRef(st, row, a, long, rcLvl);
+            const distA = ref ? Math.abs(row.close - ref.level) / a : Infinity;
+            if (distA > C.RV_MAX_DIST_ATR) {
+              const transitioning = st === null || st.state !== "WAITING_FOR_RETEST";
+              rec.reasons.push(transitioning ? "entry_too_far" : "waiting_retest");
+              rec.waiting = true;
+            } else {
+              rec.entryRef = ref.level; rec.entryRefKind = ref.kind;
+              const plan = buildReversalPlan(row, a, long, rcExt);
+              if (plan === null) { rec.reasons.push(planReject || "plan"); }
+              else {
+                const lvlS = lvlS0;   // حُسبت أعلاه في بوابة التأكيد
+                const cdS = Math.max(cdS0, 3);
+                const exN = rvExhaustion(ctx, i, long);
+                const exS = exN >= 2 ? 10 : (exN === 1 ? 5 : 0);
+                const roomS = plan.roomR === null ? 10 : (plan.roomR >= 2.5 ? 10 : (plan.roomR >= 1.8 ? 6 : 2));
+                const dispS = mssInfo.disp ? 3 : 0;
+                rec.score += mssS + dispS + lvlS + cdS + exS + roomS;
+                rec.parts = { sweep: 25, mss: mssS, displacement: dispS, level: lvlS,
+                  candle: cdS, exhaustion: exS, room: roomS };
+                rec.exhaustion = exN;
+                rec.entryAfterRetest = !!(st !== null && st.state === "ENTRY_READY" && st.retests > 0);
+                rec.ok = true;
+                rec.plan = plan;
+              }
             }
           }
         }
+        if (live && mssInfo !== null) rvSetupAdvance(ctx, i, long, rec, mssInfo);
+        else if (live) rvSetupAdvance(ctx, i, long, rec, null);
       }
       recs.push(rec);
     }
@@ -1828,6 +2116,10 @@ section.card,#decision{scroll-margin-top:60px}
         room_r: best.plan.roomR === null ? null : +best.plan.roomR.toFixed(2),
         cost_pct: best.plan.costPct, htf_mult: mult,
         risk_pct: +(C.RV_RISK_PCT * mult).toFixed(4),
+        setup_id: best.setupId || null, setup_state: best.setupState || null,
+        entry_ref: best.entryRef != null && !isN(best.entryRef) ? +best.entryRef.toFixed(2) : null,
+        entry_ref_kind: best.entryRefKind || "sweep",
+        retest: !!best.entryAfterRetest, gap: rvScoreGap(best.score, best.parts),
       };
       if (live && gateCfg.news && newsInfo(row.t + 900000).active) {
         best.reasons.push("news");
@@ -1852,7 +2144,7 @@ section.card,#decision{scroll-margin-top:60px}
   function rvEvaluate(ctx, i, opts) {
     const rv = evaluateReversal(ctx, i, opts);
     const rc = evaluateReclaim(ctx, i, opts);
-    const out = { t: ctx[i].t, accepted: null, watch: null, diag: [], reclaim_dropped: null };
+    const out = { t: ctx[i].t, accepted: null, watch: null, diag: [], reclaim_dropped: null, setups: rvSetupsPub() };
     out.diag = [...(rv.diag || []), ...(rc.diag || [])];
     const pick = (a, b) => {
       if (a && b && a.long === b.long) { out.reclaim_dropped = { t: b.t, setup: b.setup, score: b.score, reason: "duplicate" }; return a; }
@@ -1860,6 +2152,11 @@ section.card,#decision{scroll-margin-top:60px}
     };
     out.accepted = pick(rv.accepted, rc.accepted);
     out.watch = pick(rv.watch, rc.watch);
+    // V2.1 — القبول يُغلق دورة حياة الفرصة المعنية
+    if (out.accepted && out.accepted.setup_id) {
+      const st = rvSetupGet(out.accepted.long);
+      if (st && st.id === out.accepted.setup_id) { st.state = "TRADE_ACCEPTED"; st.reason = "accepted_" + out.accepted.score; }
+    }
     return out;
   }
 
@@ -1895,7 +2192,9 @@ section.card,#decision{scroll-margin-top:60px}
   function setRVConfig(patch) {
     const keys = ["RV_ENABLED", "RV_BUY_ENABLED", "RV_SELL_ENABLED", "RV_RECLAIM_ENABLED",
       "RV_SCORE_MIN", "RV_WATCH_MIN", "RV_SWEEP_LOOKBACK", "RV_MSS_LOOKBACK",
-      "RV_SL_BUFFER_ATR", "RV_ROOM_MIN_R", "RV_MAX_DIST_ATR", "RV_RISK_PCT", "RV_REARM_BARS"];
+      "RV_SL_BUFFER_ATR", "RV_ROOM_MIN_R", "RV_MAX_DIST_ATR", "RV_RISK_PCT", "RV_REARM_BARS",
+      "RV_WATCH_MAX_BARS", "RV_RETEST_MAX_BARS", "RV_RETEST_TOL_ATR", "RV_DISP_BODY_ATR",
+      "RV_INTERNAL_MSS", "RV_FVG_MIN_ATR"];
     let applied = 0;
     if (!patch || typeof patch !== "object") return applied;
     for (const k of keys) {
@@ -2330,7 +2629,7 @@ section.card,#decision{scroll-margin-top:60px}
       const rvo = rvEvaluate(ctx, ctx.length - 1, {});
       rv = rvo.accepted || rvo.watch || null;
       rvState = { reasons: (rvo.diag || []).map((x) => ({ setup: x.setup, long: x.long, reasons: x.reasons, score: x.score })),
-        reclaim_dropped: rvo.reclaim_dropped };
+        reclaim_dropped: rvo.reclaim_dropped, setups: rvo.setups || [] };
     } catch (e) { /* لوحة الانعكاس لا تعطل اللوحة الرئيسية */ }
     return {
       t: r.t, close: r.close,
@@ -2522,6 +2821,7 @@ section.card,#decision{scroll-margin-top:60px}
     dashboard, signalsLog, shadowLog, effectiveThreshold, tp1FirstOutcome, shortBacktest, h1SlopeOk,
     sessionGateOk, signalSessionOk,
     evaluateReversal, evaluateReclaim, rvEvaluate, reversalsLog, setRVConfig, rvRiskMult, // V2.0
+    rvSetupsPub, rvResetSetups, RV_STATES_AR, RV_PARTS_AR, // V2.1 — دورة حياة الفرصة
     macroState, momentumState, liquidityState, structureState, volState,
     // خطافات اختبار التشخيص: مقارنة المسار التزايدي للمئين مع الحسم الكامل
     rollingPercentiles, pctlCacheClear: () => _pctlCache.clear(),
@@ -5807,7 +6107,26 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
   }
   function rvPartsAr(p) {
     if (!p) return "";
-    return `اصطياد ${p.sweep} • كسر هيكل ${p.mss} • مستوى ${p.level} • شمعة ${p.candle} • ضعف حركة ${p.exhaustion} • مساحة ${p.room}`;
+    return `اصطياد ${p.sweep} • كسر هيكل ${p.mss} • Displacement ${p.displacement ?? 0} • مستوى ${p.level} • شمعة ${p.candle} • ضعف حركة ${p.exhaustion} • مساحة ${p.room}`;
+  }
+  // V2.1 — عجز الدرجة: أين النقاط المفقودة بالتحديد (حالة 69/100 تُعرض بأسبابها لا بحكمها)
+  function rvGapAr(gap) {
+    if (!gap || !gap.items || !gap.items.length) return "";
+    return `<div>نقص للقبول: <b>${gap.to_accept}</b> نقطة — ` + gap.items
+      .slice(0, 3).map((it) => `${it.key_ar} ${it.got}/${it.max} (ناقص ${it.missing})`).join("، ") + "</div>";
+  }
+  // V2.1 — حالات الفرص النشطة (دورة الحياة) للعرض أسفل البطاقة
+  function rvSetupsAr(setups) {
+    if (!setups || !setups.length) return "";
+    const live = setups.filter((s) => ["SWEEP_DETECTED", "REVERSAL_WATCH", "MSS_CONFIRMED",
+      "WAITING_FOR_RETEST", "ENTRY_READY"].includes(s.state));
+    if (!live.length) return "";
+    return `<div style="margin-top:4px"><b>فرص الانعكاس النشطة (دورة الحياة):</b></div>` + live.map((s) =>
+      `<div>${s.id} — ${s.long ? "شراء" : "بيع"}: <b>${s.state_ar}</b>` +
+      (s.reason ? ` (${s.reason})` : "") +
+      ` | المستوى ${isFinite(s.lvl) ? s.lvl.toFixed(2) : "—"}` +
+      (s.anchor != null ? ` | مرجع الدخول: ${s.anchor.toFixed(2)} (${s.anchor_kind === "internal" ? "كسر داخلي" : s.anchor_kind === "fvg" ? "FVG" : s.anchor_kind === "reclaim" ? "استعادة" : s.anchor_kind})` : "") +
+      ` | متبقٍ ${s.bars_left} شمعة | إعادة اختبار: ${s.retests}</div>`).join("");
   }
   function renderReversal(d, closedCtx) {
     const chip = $("rvStateChip"), body = $("rvBody"), log = $("rvLog");
@@ -5830,7 +6149,9 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         `<div>الدرجة: <b>${rv.score}/100</b> (${rvPartsAr(rv.parts)}) — المخاطرة: <b>${(rv.risk_pct * 100).toFixed(2)}%</b> من الحساب (الاتجاه الأكبر ×${rv.htf_mult})</div>` +
         `<div>مستوى الاصطياد: ${isFinite(rv.level) ? rv.level.toFixed(2) : "—"} | مدى الاصطياد: ${isFinite(rv.sweep_ext) ? rv.sweep_ext.toFixed(2) : "—"} | قبل ${isFinite(rv.sweep_ago) ? Math.round(rv.sweep_ago) : "—"} شمعة</div>` +
         `<div>الدخول ≈ ${rv.close.toFixed(2)} | الوقف: <b>${rv.sl_ref.toFixed(2)}</b> (${rv.sl_dist.toFixed(2)}$ = ${rv.sl_dist / rv.atr > 0 ? (rv.sl_dist / rv.atr).toFixed(2) : "—"} ATR) | الأهداف R: ${tps}</div>` +
-        `<div>المساحة لأقرب مستوى معاكس: ${rv.room_r === null || rv.room_r === undefined ? "مفتوحة" : rv.room_r.toFixed(2) + "R"} | التكلفة من الوقف: ${rv.cost_pct === null || rv.cost_pct === undefined ? "—" : rv.cost_pct + "%"} | إرهاض الانعكاس: ${rv.exhaustion ?? "—"}/5</div>`;
+        `<div>المساحة لأقرب مستوى معاكس: ${rv.room_r === null || rv.room_r === undefined ? "مفتوحة" : rv.room_r.toFixed(2) + "R"} | التكلفة من الوقف: ${rv.cost_pct === null || rv.cost_pct === undefined ? "—" : rv.cost_pct + "%"} | إرهاض الانعكاس: ${rv.exhaustion ?? "—"}/5</div>` +
+        (rv.entry_ref != null ? `<div>مرجع الدخول الهيكلي: ${rv.entry_ref.toFixed(2)} (${rv.entry_ref_kind === "internal" ? "كسر داخلي" : rv.entry_ref_kind === "fvg" ? "FVG" : rv.entry_ref_kind === "reclaim" ? "استعادة" : "مستوى الاصطياد"})${rv.retest ? " — بعد إعادة اختبار" : ""}</div>` : "") +
+        rvGapAr(rv.gap);
     } else {
       chip.textContent = "لا إعداد الآن";
       chip.classList.remove("on");
@@ -5843,8 +6164,8 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
           return `<div>${x.long === null ? "المسار" : (x.long ? "الشراء" : "البيع")} — ${setupAr}: ${why}${x.score ? ` (درجة جزئية ${x.score})` : ""}</div>`;
         });
       body.innerHTML = rows.length
-        ? `<div><b>لا إعداد انعكاسي على آخر شمعة مغلقة</b> — الأسباب:</div>${rows.join("")}`
-        : "لا إعداد انعكاسي ولا مرشح قريب على آخر شمعة مغلقة (لا اصطياد سيولة صالح).";
+        ? `<div><b>لا إعداد انعكاسي على آخر شمعة مغلقة</b> — الأسباب:</div>${rows.join("")}` + rvSetupsAr(st && st.setups)
+        : rvSetupsAr(st && st.setups) || "لا إعداد انعكاسي ولا مرشح قريب على آخر شمعة مغلقة (لا اصطياد سيولة صالح).";
     }
     if (log && closedCtx && closedCtx.length > 10) {
       try {
