@@ -475,6 +475,15 @@ section.card,#decision{scroll-margin-top:60px}
       <b id="volVal" style="direction:ltr;min-width:42px;text-align:center">70%</b>
       <button id="volTest" class="btn2">تجربة</button>
     </div>
+    <div class="a-row" style="margin-top:8px">
+      <label for="toneSel" style="font-size:.8rem">نمط النغمة</label>
+      <select id="toneSel" style="flex:1;min-width:150px">
+        <option value="normal">عادية — كما هي</option>
+        <option value="high">نغمة عالية — أوضح وأقوى</option>
+        <option value="alarm">إنذار عالٍ — يتكرر مرتين</option>
+      </select>
+      <span class="a-note">تنطبق على كل فئات التنبيه، وزر «تجربة» بالأعلى يجربها بالنمط المختار.</span>
+    </div>
     <div class="a-row" style="margin-top:6px">
       <button id="muteOffSession" class="btn2">كتم تنبيهات خارج جلسة التنفيذ الرسمية</button>
       <span class="a-note">يصمت الصوت وإشعار المتصفح وتيليجرام لما وقع خارج النافذة 5–20 UTC — مركز التنبيهات يظل يسجل كل شيء.</span>
@@ -484,7 +493,7 @@ section.card,#decision{scroll-margin-top:60px}
       <span class="a-note">يمسح الكاش والسجل والتفضيلات المخزنة في هذا المتصفح؛ النسخة الاحتياطية JSON لا تتأثر بعمل هذا الزر.</span>
     </div>
     <div id="catGrid" class="cat-grid"></div>
-    <div class="a-note" style="margin-top:6px">لكل فئة قنواتها: «دورة الصفقة» تتابع تفعيل الأمر المعلق والأهداف والوقف، و«فرص المراقبة» دون عتبة الاعتماد لا توقظك افتراضياً (نغمة فقط). مركز التنبيهات (الجرس أعلاه) يسجل كل الفئات دائماً حتى مع إيقاف التنبيهات.</div>
+    <div class="a-note" style="margin-top:6px">لكل فئة قنواتها: «إشارة الانعكاس المعتمدة» تنبيه محرك الانعكاس (كل القنوات افتراضياً)، و«دورة الصفقة» تتابع تفعيل الأمر المعلق والأهداف والوقف، و«فرص المراقبة» ودون عتبة الاعتماد لا توقظك افتراضياً (نغمة فقط). مركز التنبيهات (الجرس أعلاه) يسجل كل الفئات دائماً حتى مع إيقاف التنبيهات.</div>
     <details class="tg-form">
       <summary>تيليجرام (اختياري) — عبر بوت خاص بك</summary>
       <div class="tg-row"><input id="tgToken" type="password" placeholder="Bot Token من @BotFather" autocomplete="off"></div>
@@ -4299,14 +4308,16 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
 
   const NOTIF_CATS = {
     signal: { icon: "🟡", name: "إشارة معتمدة" },
+    reversal: { icon: "🔄", name: "إشارة انعكاس معتمدة" }, // V2.1.1: محرك الانعكاس يدخل التنبيهات
     life: { icon: "⏱", name: "دورة الصفقة" },
     missed: { icon: "🌙", name: "ما فاتك" },
     watch: { icon: "👁", name: "فرص المراقبة" },
   };
   const NOTIF_DEFAULTS = {
-    vol: 0.7, muteOffSession: 0,
+    vol: 0.7, muteOffSession: 0, tone: "normal", // V2.1.1: نمط النغمة normal/high/alarm
     cats: {
       signal: { snd: 1, brow: 1, tg: 1 },
+      reversal: { snd: 1, brow: 1, tg: 1 }, // الانعكاس المقبول قرار رسمي — كل القنوات افتراضياً
       life: { snd: 1, brow: 1, tg: 1 },
       missed: { snd: 1, brow: 1, tg: 1 },
       watch: { snd: 1, brow: 0, tg: 0 }, // المراقبة ليست قراراً — نغمة فقط افتراضياً
@@ -4331,21 +4342,30 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     try { localStorage.setItem(NOTIF_STORE_KEY, JSON.stringify(notifStore)); } catch (e) { /* */ }
   }
 
+  // V2.1.1: نمط النغمة — normal كما هو، high تردد أعلى وصوت أقوى (تقريباً ×2)،
+  // alarm إنذار عالٍ يتكرر مرتين — للفئات الحاسمة والهواتف الصامتة
   function beep(pattern, vol) {
     try {
       const v = (vol === undefined || vol === null) ? notifPrefs.vol : vol;
       if (!(v > 0)) return;
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === "suspended") audioCtx.resume();
+      const tone = notifPrefs.tone === "high" ? "high" : notifPrefs.tone === "alarm" ? "alarm" : "normal";
+      const fMul = tone === "high" ? 1.35 : tone === "alarm" ? 1.5 : 1;
+      const gPeak = (tone === "high" ? 0.28 : tone === "alarm" ? 0.30 : 0.15) * v;
+      const reps = tone === "alarm" ? 2 : 1;
       let t = audioCtx.currentTime;
-      for (const [f, d] of pattern) {
-        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-        o.type = "sine"; o.frequency.value = f;
-        g.gain.setValueAtTime(0.15 * v, t);
-        g.gain.exponentialRampToValueAtTime(0.001, t + d);
-        o.connect(g); g.connect(audioCtx.destination);
-        o.start(t); o.stop(t + d);
-        t += d + 0.08;
+      for (let r = 0; r < reps; r++) {
+        for (const [f, d] of pattern) {
+          const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+          o.type = "sine"; o.frequency.value = Math.min(Math.round(f * fMul), 8000);
+          g.gain.setValueAtTime(gPeak, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + d);
+          o.connect(g); g.connect(audioCtx.destination);
+          o.start(t); o.stop(t + d);
+          t += d + 0.08;
+        }
+        if (reps > 1) t += 0.15; // فاصل قصير بين دورتي الإنذار
       }
     } catch (e) { /* الصوت غير متاح في هذا السياق */ }
   }
@@ -4502,6 +4522,58 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     if (alertsOn) notifySignal(d.signal, d);
   }
 
+  // ── V2.1.1: تنبيه محرك الانعكاس ──
+  // القبول (≥ RV_SCORE_MIN) قرار رسمي: فئة "reversal" بكل القنوات، ونمط نغمة مميز أعلى.
+  // المراقبة (watchOnly) ليست قراراً: فئة "watch" — نغمة فقط افتراضياً.
+  // منع التكرار بنفس آلية NOTIFIED_KEY، ونفس فلتر السبريد الصارم.
+  function alertReversalText(s, dash) {
+    const dirTxt = s.long ? "شراء انعكاسي BUY" : "بيع انعكاسي SELL";
+    const setupAr = EMP.SETUP_AR[s.setup] || s.setup;
+    const entry = s.style === "market" ? "سوقي عند الافتتاح" : `معلق عند ${fmt2(s.limit)}$`;
+    const sessWarn = EMP.signalSessionOk(s.t)
+      ? "" : "\n⚠ خارج جلسة التنفيذ الرسمية (5–20 UTC) — الاختبار المدقق لا يعتمد تعبئتها";
+    const b = s.tp_r[0] > 0 ? s.tp_r[0] : 1;
+    const eb = s.style === "market" ? s.close : (s.limit || s.close);
+    return { dirTxt,
+      body: `${dirTxt} • درجة ${s.score}% • ${setupAr}\n` +
+        `الدخول: ${entry} | الوقف: ${fmt2(s.sl_ref)}$ | السعر: ${fmt2(dash.close)}$` +
+        (s.atr > 0 ? ` | ATR: ${fmt2(s.atr)}$ (الوقف ${(s.sl_dist / s.atr).toFixed(2)}×)` : "") +
+        (s.level != null && isFinite(s.level) ? `\nمستوى الاصطياد: ${fmt2(s.level)}$` +
+          (isFinite(s.sweep_ago) ? ` قبل ${Math.round(s.sweep_ago)} شمعة` : "") : "") +
+        (s.entry_ref != null ? ` | مرجع الدخول: ${fmt2(s.entry_ref)}$${s.retest ? " (بعد إعادة اختبار)" : ""}` : "") +
+        (() => { return `\nالأهداف: ` + s.tp_r.filter((m) => m > 0).map((m, i) => `TP${i + 1} ${fmt2(eb + (s.long ? m : -m) * s.sl_dist)}$`).join(" · ") +
+          `\nالإدارة: لمس +${+b.toFixed(2)}R → انقل الستوب للدخول (${fmt2(eb)}$)` +
+          `\nالمخاطرة: ${(+s.risk_pct * 100).toFixed(2)}% من الحساب (الاتجاه الأكبر ×${s.htf_mult})`; })() + sessWarn };
+  }
+
+  function maybeNotifyReversal(d) {
+    if (!d || !d.reversal) return;
+    const rv = d.reversal;
+    const key = `${rv.t}|RV|${rv.long ? "L" : "S"}|${rv.setup_id || rv.setup}|${rv.sl_ref}`;
+    let seen = [];
+    try { seen = JSON.parse(localStorage.getItem(NOTIFIED_KEY) || "[]"); } catch (e) { /* */ }
+    if (seen.indexOf(key) >= 0) return;
+    seen.push(key);
+    if (seen.length > 50) seen = seen.slice(-50);
+    try { localStorage.setItem(NOTIFIED_KEY, JSON.stringify(seen)); } catch (e) { /* */ }
+    const sp = spreadState();
+    if (sp && spreadCfg.mode === "block" && sp.lvl === "severe") return;
+    const { dirTxt, body } = alertReversalText(rv, d);
+    if (rv.watchOnly) {
+      // مراقبة انعكاس — نغمة قصيرة فقط (قنوات المراقبة الافتراضية: بلا متصفح/تيليجرام)
+      notifPush({ cat: "watch", title: `${dirTxt} ${rv.score}% — مراقبة انعكاس`,
+        body: body.replace(/\n/g, " • "), browTitle: dirTxt, tgText: null,
+        pattern: rv.long ? [[880, 0.12], [1040, 0.16]] : [[700, 0.12], [560, 0.16]],
+        sigT: rv.t, offSession: !EMP.signalSessionOk(rv.t) });
+    } else {
+      // قبول انعكاس — نغمة صاعدة/هابطة عالية مميزة + كل القنوات حسب تفضيل الفئة
+      notifPush({ cat: "reversal", title: dirTxt, body: body.replace(/\n/g, " • "),
+        browTitle: dirTxt, tgText: `🟡 EASY MONEY PRO — انعكاس\n${body}\n${fmtCairo(rv.t + 900000)} بتوقيت مصر`,
+        pattern: rv.long ? [[990, 0.14], [1180, 0.14], [1480, 0.22]] : [[740, 0.14], [590, 0.16], [440, 0.22]],
+        sigT: rv.t, offSession: !EMP.signalSessionOk(rv.t) });
+    }
+  }
+
   // ── صلاحية إشعارات المتصفح: حالة واضحة وطريق إصلاحها عند الحجب ──
   function notifPerm() {
     if (!("Notification" in window)) return "unsupported";
@@ -4529,6 +4601,8 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const vol = $("volRange"), volVal = $("volVal"), mute = $("muteOffSession"), grid = $("catGrid");
     if (vol) vol.value = notifPrefs.vol;
     if (volVal) volVal.textContent = Math.round(notifPrefs.vol * 100) + "%";
+    const toneSel = $("toneSel"); // V2.1.1: نمط النغمة المحفوظ
+    if (toneSel) toneSel.value = notifPrefs.tone === "high" || notifPrefs.tone === "alarm" ? notifPrefs.tone : "normal";
     if (mute) {
       mute.classList.toggle("on", !!notifPrefs.muteOffSession);
       mute.textContent = notifPrefs.muteOffSession
@@ -6242,6 +6316,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         renderWatch(wlog);
       } catch (e) { /* طبقة المراقبة لا تعطل اللوحة */ }
       if (!fb) maybeNotify(d);
+      try { if (!fb) maybeNotifyReversal(d); } catch (e) { /* تنبيه الانعكاس لا يعطل اللوحة */ }
       try { if (!fb) companionSync(bars, d); } catch (e) { /* المرافق لا يعطل اللوحة */ }
       try { if (!fb) await auditSync(bars, log, shLog, btAdapt, lgLog); } catch (e) { /* التدقيق (مع حسم 1m) لا يعطل اللوحة */ }
       renderLog(log); // بعد التدقيق — لترتبط كل إشارة بتفاصيلها فوراً
@@ -6466,6 +6541,15 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         $("volVal").textContent = Math.round(notifPrefs.vol * 100) + "%";
       });
       volR.addEventListener("change", () => { notifPrefsSave(); beep([[760, 0.12]]); });
+    }
+    // V2.1.1: نمط النغمة — حفظ فوري + نغمة تجريبية بالنمط المختار
+    const toneW = $("toneSel");
+    if (toneW) {
+      toneW.addEventListener("change", () => {
+        notifPrefs.tone = toneW.value === "high" || toneW.value === "alarm" ? toneW.value : "normal";
+        notifPrefsSave();
+        beep([[880, 0.12], [1170, 0.16]]); // تُعزف بالنمط المختار ليقارن فوراً
+      });
     }
     try {
       $("tgToken").value = localStorage.getItem(TG_TOKEN_KEY) || "";
