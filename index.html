@@ -305,10 +305,10 @@ section.card,#decision{scroll-margin-top:60px}
       </span>
     </div>
     <div id="notifList"></div>
-    <div class="notif-foot">النقر على تنبيه إشارة ينقلك إلى صفّها في السجل ويفتح تفاصيلها، وإشعار النظام يفعل الشيء نفسه عند النقر عليه. السجل يبقى محفوظاً في هذا المتصفح (80 الأحدث) حتى بعد إغلاق الصفحة.</div>
+    <div class="notif-foot">اضغط أي تنبيه لفتح تفاصيله — السجل محفوظ في هذا المتصفح (80 الأحدث).</div>
   </div>
 
-  <div id="fbBanner" class="fb-banner" role="alert" style="display:none"><b>⚠ مصدر بديل (PAXG من Binance) قيد الاستخدام.</b> سعره وسيولته وجلساته تختلف عن XAUUSDT على Bybit، لذلك <b>أُوقفت الإشارات والتنبيهات والمرافق والتدقيق والحاسبة</b> إلى أن يعود Bybit. السجل والرسم المعروضان للاطلاع فقط ولا يُنفَّذ عليهما.</div>
+  <div id="fbBanner" class="fb-banner" role="alert" style="display:none"><b>⚠ مصدر بديل (PAXG) قيد الاستخدام.</b> الإشارات والتنبيهات والمرافق معلّقة حتى عودة Bybit — المعروض للاطلاع فقط.</div>
 
   <div id="missedBanner" class="missed-banner" style="display:none"></div>
 
@@ -337,7 +337,7 @@ section.card,#decision{scroll-margin-top:60px}
       <div class="tg-row"><label style="font-size:.78rem">مخاطرة الانعكاس %</label><input id="rvRisk" type="number" min="0.1" max="1" step="0.05" style="max-width:70px;flex:none">
         <label style="font-size:.78rem">أقصى ابتعاد ×ATR</label><input id="rvDist" type="number" min="0.5" max="2.5" step="0.1" style="max-width:70px;flex:none">
         <button id="rvSave">حفظ</button></div>
-      <div class="a-note">الاتجاه الأكبر (H1/D1) يعدّل حجم المخاطرة فقط ولا يمنع الصفقة: متوافق = 100% من النسبة، محايد = 70%، معاكس = 50%. الشروط الإلزامية (اصطياد سيولة + كسر هيكل بعده بإغلاق الجسم + خطة وقف من مدى الاصطياد + مساحة ≥ 1.5R + مضاد ملاحقة) لا يمكن تعويضها بدرجة عالية. القيم الافتراضية هي قيم الاختبار الرجعي V2 — عدّلها بحذر. <b>تنبيه صادق من الاختبار (31 يوماً، 2/12/2026):</b> مسار الانعكاس لم يثبت أفضلية صافية بعد التكاليف على نافذة الاختبار (12 صفقة، صافي −134$) بينما مسار الاتجاه بقي رابحاً (+113$) — يُنصح بمعاملة إشارات الانعكاس كمراقبة لأسبوعين على الأقل وتتبع بطاقة الأداء قبل رفع مخاطرتها، وعزل المسارات في الاختبار بأعلام <code>--no-reversal/--no-reclaim/--no-trend</code>.</div>
+      <div class="a-note">الاتجاه الأكبر (H1/D1) يعدّل المخاطرة: متوافق 100% • محايد 70% • معاكس 50% — والشروط الإلزامية لا تعوّضها درجة عالية. القيم الافتراضية من الاختبار الرجعي V2. <b>تنبيه الاختبار:</b> الانعكاس لم يثبت أفضلية صافية بعد التكاليف (−134$ مقابل +113$ للاتجاه) — راقب أسبوعين قبل رفع المخاطرة.</div>
     </details>
   </section>
 
@@ -360,7 +360,7 @@ section.card,#decision{scroll-margin-top:60px}
       <span style="color:#f05d5d">▼ إشارة بيع</span>
       <span>الخلفية الأفتح = خارج جلسة التنفيذ 5–20 UTC</span>
     </div>
-    <div class="a-note" style="margin-top:4px">الخطوط الأفقية: مستويات الإشارة الحالية أو الصفقة المتتبَّعة في المرافق (دخول / وقف / أهداف)، والخط الذهبي هو السعر اللحظي.</div>
+    <div class="a-note" style="margin-top:4px">الخطوط = مستويات الإشارة أو الصفقة، والذهبي = السعر اللحظي.</div>
   </section>
 
   <section class="card" id="readinessCard" style="display:none">
@@ -372,7 +372,7 @@ section.card,#decision{scroll-margin-top:60px}
     <h2>حارس الانضباط اليومي</h2>
     <label style="display:flex;align-items:center;gap:8px;font-size:.85rem;margin:-4px 0 10px;cursor:pointer">
       <input type="checkbox" id="lockToggle">
-      <span>القفل الصارم — تجميد بطاقة القرار تلقائياً عند مفعول قاعدة التوقف (تجاوز بنقرة مطولة)</span>
+      <span>القفل الصارم عند مفعول قاعدة التوقف (تجاوز بنقرة مطولة)</span>
     </label>
     <div id="disciplineBody"></div>
   </section>
@@ -380,7 +380,7 @@ section.card,#decision{scroll-margin-top:60px}
   <section class="card" id="companionCard" style="display:none">
     <h2>مرافق الصفقة — متابعة حية</h2>
     <div id="compBody"></div>
-    <div class="a-note" style="margin-top:8px">تقريب عملي لإدارة وضع السكالبينج (تعادل بعد TP1، خروج زمني بعد ساعتين) — التنفيذ الفعلي يبقى مسؤوليتك على منصة الوساطة.</div>
+    <div class="a-note" style="margin-top:8px">تقريب عملي للسكالبينج — التنفيذ الفعلي على منصة الوساطة.</div>
   </section>
 
   <section class="card" id="secAudit">
@@ -397,9 +397,7 @@ section.card,#decision{scroll-margin-top:60px}
         <button id="costSave">حفظ</button><button id="costReset" class="btn2">افتراضي</button>
       </div>
       <div id="costState" class="a-note"></div>
-      <div class="a-note">الجدول الافتراضي هو جدول الاختبار الرسمي حرفياً: الدخول = سبريد + عمولة/2 + انزلاق،
-      الأهداف = عمولة/2، الوقف والخروج الزمني = عمولة/2 + انزلاق. «متوسط R الإجمالي» قبلها و«الصافي» بعدها —
-      وهو الرقم الذي يحدد بقاء النظام اقتصادياً، خصوصاً عندما تنضغط مسافة الوقف في فترات الهدوء.</div>
+      <div class="a-note">التكاليف الافتراضية = جدول الاختبار الرسمي: الدخول سبريد + عمولة/2 + انزلاق، والباقي عمولة/2 + انزلاق — الصافي هو الحَكِم.</div>
     </details>
     <details class="tg-form" id="gatesBox">
       <summary>بوابات التشغيل — فلتر الأخبار • التبريد بعد الوقف • أسباب الرفض</summary>
@@ -418,13 +416,13 @@ section.card,#decision{scroll-margin-top:60px}
         <label style="font-size:.78rem">حجب ×</label><input id="spBlock" type="number" min="1" step="0.1" style="max-width:70px;flex:none"></div>
       <div id="gatesState" class="a-note"></div>
       <div id="rejBox" class="a-note"></div>
-      <div class="a-note">الأخبار تُدخل يدوياً لأن الصفحة لا تجلب تقويماً من الشبكة. التبريد يقرأ الوقوف الكاملة (SL) من سجل التدقيق بنفس الاتجاه والإعداد (لا يشمل التعادل). سجل الرفض يُعاد بناؤه من الشموع المحمّلة عند كل تحديث، ويعدّ فقط الفرص التي اجتازت درجات التقييم ورفضتها البوابات. فلتر السبريد يقارن السبريد الحي (ask−bid من قناة Bybit اللحظية) بوسيطه لآخر 6 ساعات، ويلزم اتساع نسبي ومطلق (0.15$) معاً؛ يؤثر على بطاقة القرار والتنبيه فقط ولا يدخل الاختبار الرجعي ولا التدقيق، وغياب البيانات لا يحجب.</div>
+      <div class="a-note">الأخبار تُدخل يدوياً بتوقيت UTC • التبريد يقرأ الوقوف الكاملة من سجل التدقيق • سجل الرفض يُعاد بناؤه من الشموع عند كل تحديث • فلتر السبريد يقارن السبريد الحي بوسيط 6 ساعات ويؤثر على القرار والتنبيه فقط.</div>
     </details>
     <details class="tg-form" id="abBox">
       <summary>مقارنة A/B — النظام الحالي مقابل القديم (ظل)</summary>
       <div id="abBody" class="a-note">لا بيانات بعد — تظهر المقارنة بعد اكتمال تدقيق الإشارات.</div>
       <div id="beBody" class="a-note" style="margin-top:12px"></div>
-      <div class="a-note">«القديم» = نفس درجات التقييم لكن أهداف R ثابتة (1.0/1.6/2.4 ترند، 0.7/1.2/1.8 عرضي) وبلا بوابات التكلفة والمساحة والأخبار والتبريد. تُدقَّق إشاراته على نفس الشموع والتكاليف بمفاتيح منفصلة، ولا تدخل الإحصاءات الرسمية ولا قرار العتبة الديناميكية. «رفضته البوابات فقط» = إشارات كان القديم سيأخذها والحالي لم يأخذها (نفس الشمعة والاتجاه).</div>
+      <div class="a-note">«القديم» = نفس الدرجات بأهداف R ثابتة وبلا بوابات — لا يدخل الإحصاءات الرسمية. «رفضته البوابات فقط» = إشارات كان القديم سيأخذها والحالي لم يأخذها.</div>
     </details>
     <div class="a-row" style="margin-top:10px">
       <button id="audCsv" class="btn2">تصدير CSV</button>
@@ -437,8 +435,7 @@ section.card,#decision{scroll-margin-top:60px}
     </div>
     <div id="selfTestOut" class="a-note" style="display:none;margin-top:8px;white-space:pre-wrap;direction:rtl"></div>
     <div class="a-row" style="margin-top:6px">
-      <span class="a-note">التقييم باللمس المحافظ (الوقف أولاً) مع حسم الشموع الغامضة بدقائق 1m،
-      والإحصاءات الدائمة تتراكم عبر كل الجلسات حتى بعد خروج الصفقات من نافذة 90 يوماً.
+      <span class="a-note">تقييم باللمس المحافظ (الوقف أولاً) — الإحصاءات تتراكم عبر الجلسات.
       <span id="audSession"></span></span>
     </div>
   </section>
@@ -447,7 +444,7 @@ section.card,#decision{scroll-margin-top:60px}
     <h2>إشارات آخر 90 يوماً (<span id="logCount">—</span>)</h2>
     <div class="a-row" style="margin:0 0 8px">
       <button id="sessFilterBtn" class="btn2">إخفاء خارج الجلسة</button>
-      <span class="a-note">بوابة الجلسة الرسمية: الاختبار المدقق لا يعتمد تعبئة ما وقع خارج 5–20 UTC (الإثنين–الجمعة).</span>
+      <span class="a-note">بوابة الجلسة: لا اعتماد لما وقع خارج 5–20 UTC (الإثنين–الجمعة).</span>
     </div>
     <div id="logBody" class="log"></div>
   </section>
@@ -482,18 +479,18 @@ section.card,#decision{scroll-margin-top:60px}
         <option value="high">نغمة عالية — أوضح وأقوى</option>
         <option value="alarm">إنذار عالٍ — يتكرر مرتين</option>
       </select>
-      <span class="a-note">تنطبق على كل فئات التنبيه، وزر «تجربة» بالأعلى يجربها بالنمط المختار.</span>
+      <span class="a-note">تنطبق على كل الفئات — «تجربة» بالأعلى تجرّبها.</span>
     </div>
     <div class="a-row" style="margin-top:6px">
       <button id="muteOffSession" class="btn2">كتم تنبيهات خارج جلسة التنفيذ الرسمية</button>
-      <span class="a-note">يصمت الصوت وإشعار المتصفح وتيليجرام لما وقع خارج النافذة 5–20 UTC — مركز التنبيهات يظل يسجل كل شيء.</span>
+      <span class="a-note">يصمت الصوت والإشعار وتيليجرام خارج 5–20 UTC — المركز يظل يسجل كل شيء.</span>
     </div>
     <div class="a-row" style="margin-top:10px">
       <button id="clearLocalData" class="btn2">مسح البيانات والتفضيلات المحلية</button>
-      <span class="a-note">يمسح الكاش والسجل والتفضيلات المخزنة في هذا المتصفح؛ النسخة الاحتياطية JSON لا تتأثر بعمل هذا الزر.</span>
+      <span class="a-note">يمسح الكاش والسجل والتفضيلات في هذا المتصفح — النسخة الاحتياطية لا تتأثر.</span>
     </div>
     <div id="catGrid" class="cat-grid"></div>
-    <div class="a-note" style="margin-top:6px">لكل فئة قنواتها: «إشارة الانعكاس المعتمدة» تنبيه محرك الانعكاس (كل القنوات افتراضياً)، و«دورة الصفقة» تتابع تفعيل الأمر المعلق والأهداف والوقف، و«فرص المراقبة» ودون عتبة الاعتماد لا توقظك افتراضياً (نغمة فقط). مركز التنبيهات (الجرس أعلاه) يسجل كل الفئات دائماً حتى مع إيقاف التنبيهات.</div>
+    <div class="a-note" style="margin-top:6px">«إشارة الانعكاس المعتمدة» كل القنوات افتراضياً، و«فرص المراقبة» نغمة فقط. الجرس يسجل كل الفئات دائماً.</div>
     <details class="tg-form">
       <summary>تيليجرام (اختياري) — عبر بوت خاص بك</summary>
       <div class="tg-row"><input id="tgToken" type="password" placeholder="Bot Token من @BotFather" autocomplete="off"></div>
@@ -504,16 +501,13 @@ section.card,#decision{scroll-margin-top:60px}
         <button id="tgClear" class="btn2">مسح المفتاح</button>
         <span id="tgState" class="a-note"></span>
       </div>
-      <div class="a-note">المفتاح يُحفظ في متصفحك فقط ولا يُرسل لأي جهة غير تيليجرام. عند كل إشارة جديدة تصلك رسالة بها الاتجاه والتوافق والوقف.</div>
+      <div class="a-note">المفتاح يُحفظ في متصفحك فقط ولا يُرسل إلا لتيليجرام.</div>
     </details>
   </section>
 
   <footer>
-    البيانات: XAUUSDT (عقد الذهب الدائم) من Bybit — تحديث الإشارات تلقائياً مع إغلاق كل شمعة 15 دقيقة، والسعر اللحظي عبر WebSocket لمتابعة الصفقة فقط.
-    عند تعطل Bybit يتحول تلقائياً إلى PAXG من Binance كبديل طارئ.
-    الأوقات المعروضة بتوقيت مصر (القاهرة) — منطق النظام والجلسة يعمل بتوقيت UTC دائماً.<br>
-    هذا النظام أداة قرار تعليمية وبحثية وليس نصيحة استثمارية. تداول الذهب بالرافعة يحمل مخاطر خسارة عالية
-    وقد تخسر أكثر من رأس مالك. الأداء السابق ليس ضماناً للمستقبل.
+    البيانات: XAUUSDT من Bybit — تحديث مع إغلاق شمعة M15 • عند تعطل Bybit يُستخدم PAXG كبديل • الأوقات بتوقيت مصر والمنطق بتوقيت UTC.<br>
+    أداة تعليمية وليست نصيحة استثمارية — تداول الذهب بالرافعة قد يخسرك أكثر من رأس مالك.
   </footer>
 </div>
 <script>
@@ -4472,7 +4466,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const p = notifPrefs.cats[o.cat] || NOTIF_DEFAULTS.cats.signal;
     if (p.snd && o.pattern) beep(o.pattern);
     if (p.brow) notifBrowser(`EASY MONEY PRO — ${o.browTitle || o.title}`, o.body, "emp-" + o.cat,
-      o.go || (o.sigT ? { sigT: o.sigT } : null), o.cat === "signal");
+      o.go || (o.sigT ? { sigT: o.sigT } : null), o.cat === "signal" || o.cat === "reversal"); // V2.1.2: القراران الرسميان ملتصقان — لا يختفيان حتى يغلقهما المستخدم
     if (p.tg && o.tgText) sendTelegram(o.tgText);
   }
 
