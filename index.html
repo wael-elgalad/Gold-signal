@@ -310,6 +310,8 @@ section.card,#decision{scroll-margin-top:60px}
 
   <div id="fbBanner" class="fb-banner" role="alert" style="display:none"><b>⚠ مصدر بديل (PAXG) قيد الاستخدام.</b> الإشارات والتنبيهات والمرافق معلّقة حتى عودة Bybit — المعروض للاطلاع فقط.</div>
 
+  <div id="setupBanner" class="fb-banner" role="status" style="display:none"><b>فعّل التنبيهات لاستلام الإشارات على هذا الموقع.</b> نقرة واحدة تُكمل الإعداد: الصوت + إشعارات شريط النظام + اختبار فوري. <button id="setupGo" class="btn2">تفعيل واختبار سريع</button> <button id="setupClose" class="btn2">✕ إخفاء</button></div> <!-- V2.1.3: لافتة تظهر على أي دومين جديد حتى يكتمل إعداد التنبيهات -->
+
   <div id="missedBanner" class="missed-banner" style="display:none"></div>
 
   <section class="card">
@@ -464,6 +466,7 @@ section.card,#decision{scroll-margin-top:60px}
     <div class="a-row" style="margin-top:10px">
       <span id="permChip" class="perm-chip"></span>
       <button id="permBtn" class="btn2">السماح بإشعارات المتصفح</button>
+      <button id="notifTestBtn" class="btn2">اختبار التنبيهات</button> <!-- V2.1.3: اختبار كامل بنقرة من الموبايل -->
     </div>
     <div id="permHint" class="a-note"></div>
     <div class="a-row" style="margin-top:8px">
@@ -4588,6 +4591,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       : st === "granted"
         ? "تظهر إشعارات النظام حتى لو كانت اللوحة في تبويب خلفي — والنقر على الإشعار يعيدك لصف الإشارة في السجل."
         : "";
+    setupBannerRender(); // V2.1.3: اللافتة تواكب حالة الإذن
   }
 
   // ── واجهة التفضيلات: مصفوفة الفئات × القنوات + الصوت + كتم خارج الجلسة ──
@@ -4623,6 +4627,42 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       ? "مفعلة — القنوات لكل فئة من التفضيلات بالأسفل" +
         (st === "granted" ? " • إشعارات المتصفح تعمل" : "")
       : "معطلة — مركز التنبيهات يسجل الأحداث دون صوت أو إشعارات";
+    setupBannerRender(); // V2.1.3: اللافتة تواكب مفتاح التنبيهات
+  }
+
+  // ── V2.1.3: زر اختبار التنبيهات + لافتة التفعيل — عرض فقط: يعيد استخدام notifPush/beep/الإذن دون أي تعديل في منطق الإشارات ──
+  function notifTestFire() {
+    notifPush({ cat: "signal", title: "شراء BUY (اختبار)",
+      body: "اختبار التنبيهات — الصوت وإشعار شريط النظام ومركز التنبيهات يعملون",
+      browTitle: "اختبار التنبيهات", pattern: [[660, 0.15], [880, 0.18], [990, 0.25]] });
+    const st = notifPerm();
+    setStatus(st === "granted"
+      ? "اختبار التنبيهات: نغمة + إشعار شريط النظام + إدخال في المركز — أُرسلت كلها ✓"
+      : st === "denied"
+        ? "اختبار التنبيهات: نغمة + إدخال في المركز ✓ — إشعارات شريط النظام محجوبة: إعدادات الموقع ← Notifications ← Allow ثم أعد الاختبار"
+        : "اختبار التنبيهات: نغمة + إدخال في المركز ✓ — إشعارات شريط النظام تنتظر منح الإذن", st !== "granted");
+    setupBannerRender();
+  }
+  function notifTestRun() {
+    if (!alertsOn) {
+      alertsOn = true;
+      try { localStorage.setItem(ALERTS_KEY, "1"); } catch (e) { /* */ }
+      updateAlertsUi();
+      beep([[880, 0.12], [880, 0.12]]); // تأكيد مسموع (ضمن إيماءة المستخدم)
+    }
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().then(() => { notifPermRender(); notifTestFire(); })
+        .catch(() => notifTestFire());
+      return;
+    }
+    notifTestFire();
+  }
+  function setupBannerRender() {
+    const b = $("setupBanner");
+    if (!b || b.dataset.dismissed === "1") return;
+    const st = notifPerm();
+    // «غير مدعوم» يُعد مكتملاً: لا يوجد إذن يُطلب أصلاً — اللافتة تكتفي بتفعيل التنبيهات ثم تختفي
+    b.style.display = alertsOn && (st === "granted" || st === "unsupported") ? "none" : "";
   }
 
   // ═══ مرافق الصفقة: متابعة حية لإشارة النظام (تعبئة معلق، تعادل بعد TP1، أهداف، وقف زمني) ═══
@@ -6519,6 +6559,17 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       }
       updateAlertsUi(); notifPermRender();
     });
+    // V2.1.3: زر الاختبار المرئي + أزرار لافتة التفعيل (عرض فقط)
+    const testBtnW = $("notifTestBtn");
+    if (testBtnW) testBtnW.addEventListener("click", notifTestRun);
+    const setupGoW = $("setupGo");
+    if (setupGoW) setupGoW.addEventListener("click", notifTestRun);
+    const setupCloseW = $("setupClose");
+    if (setupCloseW) setupCloseW.addEventListener("click", () => {
+      const b = $("setupBanner");
+      if (b) { b.dataset.dismissed = "1"; b.style.display = "none"; } // إخفاء للجلسة الحالية فقط
+    });
+    setupBannerRender();
     // مصفوفة قنوات التنبيهات (تفويض التغيير — الخلايا تُعاد رسمها)
     $("catGrid").addEventListener("change", (ev3) => {
       const t = ev3.target;
