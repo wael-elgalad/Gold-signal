@@ -1,0 +1,6 @@
+# EASY MONEY PRO — Cloudflare Workers deploy (static assets only, no build step)
+name = "bold-bonus-1600"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./"

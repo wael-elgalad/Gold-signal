@@ -1,0 +1,7 @@
+{
+  "name": "easy-money-pro-gold-signal",
+  "private": true,
+  "scripts": {
+    "build": "echo 'EASY MONEY PRO — static site, no build step'"
+  }
+}
