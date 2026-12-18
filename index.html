@@ -552,6 +552,7 @@ section.card,#decision{scroll-margin-top:60px}
     // يستخدمان max(ATR14، متوسط TR آخر FAST_ATR_BARS شموع)؛ السقف SL_MAX والأهداف ومرساة المنطقة تبقى على ATR14 — تُلغى بـ FAST_ATR: false
     FAST_ATR: true, FAST_ATR_BARS: 3,
     TP_R_TREND: [1.00, 1.60, 2.40, 0, 0],
+    BE_TRIGGER_R: 0.8, // التحسين ④ (2026-12-18): نقل وقف مبكر — بلوغ +0.8R قبل TP1 يُسلّح التعادل (الستوب → الدخول). التسليح من الشموع المغلقة السابقة فقط كي يبقى «الوقف أولاً» محافظاً داخل الشمعة الغامضة. 0 = تعطيل
     TP_R_RANGE: [0.70, 1.20, 1.80, 0, 0], // احتياطي فقط: يُستخدم حين DYN_ATR_PLAN: false
     // أهداف ديناميكية من ATR الحالي: TP1 = +1R دائماً (لمسه = نقل الوقف للدخول، وهو نفس حدث TP1 في المحرك والتدقيق)،
     // أما TP2/TP3 فمسافتهما k×ATR الحالي ثم تُحوَّل إلى R على الوقف الفعلي (بحد أدنى فجوة وسقف أعلى) — تُلغى بـ DYN_ATR_PLAN: false
@@ -592,6 +593,8 @@ section.card,#decision{scroll-margin-top:60px}
                                  // يتأكد بشمعتين فقط ثم يُلمس فوراً (بوابة 12 شمعة كانت تفوّت قيعان V)
     RV_RISK_PCT: 0.005,          // مخاطرة الانعكاس الأساسية (0.50% من Equity) — تُضرب بمضاعف الاتجاه الأكبر
     RV_REARM_BARS: 16,           // إعادة تسليح مستوى الاصطياد بعد صفقة (4 ساعات) — صفقة واحدة لكل مستوى
+    RV_H4_FILTER: true,          // التحسين ① (2026-12-18): انعكاس عكس اتجاه H4 يرفع عتبة القبول إلى RV_H4_COUNTER_MIN — الانعكاس مع اتجاه H4 يبقى على RV_SCORE_MIN دون تغيير. يُلغى بـ RV_H4_FILTER: false
+    RV_H4_COUNTER_MIN: 80,       // عتبة القبول للانعكاس عكس ترند H4 (من 100) — عتبة 70 الرسمية لا تُمَسّ للانعكاس مع الاتجاه
     // ═══ V2.1 — Early Reversal & Smart Retest ═══
     RV_WATCH_MAX_BARS: 24,       // أقصى عمر فرصة انعكاس من لحظة الاصطياد قبل انتهائها (6 ساعات)
     RV_RETEST_MAX_BARS: 12,      // أقصى انتظار لإعادة اختبار منطقة الدخول بعد الابتعاد (3 ساعات)
@@ -1738,8 +1741,9 @@ section.card,#decision{scroll-margin-top:60px}
   }
 
   // عجز الدرجة: النقاط المفقودة للقبول مفككة — ماذا فشل بالتحديد ولماذا لا تعوّضه الدرجة
-  function rvScoreGap(score, parts) {
-    if (!parts || score >= C.RV_SCORE_MIN) return null;
+  function rvScoreGap(score, parts, thr) {
+    thr = thr || C.RV_SCORE_MIN;
+    if (!parts || score >= thr) return null;
     const maxes = { sweep: 25, mss: 22, displacement: 3, level: 15, candle: 15, exhaustion: 10, room: 10 };
     const items = [];
     for (const k of Object.keys(maxes)) {
@@ -1747,7 +1751,22 @@ section.card,#decision{scroll-margin-top:60px}
       if (miss > 0) items.push({ key: k, key_ar: RV_PARTS_AR[k] || k, got, max: maxes[k], missing: miss });
     }
     items.sort((x, y) => y.missing - x.missing);
-    return { to_accept: Math.max(0, C.RV_SCORE_MIN - score), items };
+    return { to_accept: Math.max(0, thr - score), items };
+  }
+
+  // التحسين ① — اتجاه H4 المعيَّن على الشمعة (من آخر شمعة H4 مغلقة فقط — بلا lookahead ولا repaint):
+  // +1 صاعد (إغلاق H4 فوق EMA50 وفوق EMA200)، −1 هابط، 0 مختلط أو غير ناضج (يُعامل مع الاتجاه)
+  function rvH4TrendDir(row) {
+    if (isN(row.h4_close) || isN(row.h4_ema50) || isN(row.h4_ema200)) return 0;
+    if (row.h4_close > row.h4_ema50 && row.h4_ema50 > row.h4_ema200) return 1;
+    if (row.h4_close < row.h4_ema50 && row.h4_ema50 < row.h4_ema200) return -1;
+    return 0;
+  }
+  // العتبة الفعلية للقبول: الانعكاس عكس ترند H4 يرفعها إلى RV_H4_COUNTER_MIN (80) — مع الاتجاه تبقى RV_SCORE_MIN (70)
+  function rvAcceptThreshold(row, long) {
+    if (C.RV_H4_FILTER === false) return C.RV_SCORE_MIN;
+    const dir = rvH4TrendDir(row);
+    return dir === (long ? -1 : 1) ? Math.max(C.RV_H4_COUNTER_MIN, C.RV_SCORE_MIN) : C.RV_SCORE_MIN;
   }
 
   // المرحلة أ — ضمان/تحديث إعداد الفرصة من الاصطياد (تُستدعى قبل بوابات الدخول)
@@ -1975,6 +1994,8 @@ section.card,#decision{scroll-margin-top:60px}
     const best = recs[0] || null;
     if (best && best.ok) {
       const mult = rvRiskMult(row, best.long);
+      // التحسين ① — عتبة القبول تتأثر باتجاه H4: انعكاس عكس ترند H4 ⇒ 80 بدل 70 (شفاف في الإشارة نفسها)
+      const thrEff = rvAcceptThreshold(row, best.long);
       const sig = {
         t: row.t, kind: "reversal", long: best.long, grade: "RV", setup: best.setup,
         regime: row.regime, score: best.score, parts: best.parts, exhaustion: best.exhaustion,
@@ -1989,13 +2010,14 @@ section.card,#decision{scroll-margin-top:60px}
         setup_id: best.setupId || null, setup_state: best.setupState || null,
         entry_ref: best.entryRef != null && !isN(best.entryRef) ? +best.entryRef.toFixed(2) : null,
         entry_ref_kind: best.entryRefKind || "sweep",
-        retest: !!best.entryAfterRetest, gap: rvScoreGap(best.score, best.parts),
+        retest: !!best.entryAfterRetest, gap: rvScoreGap(best.score, best.parts, thrEff),
+        h4_counter: thrEff !== C.RV_SCORE_MIN,
       };
       if (live && gateCfg.news && newsInfo(row.t + 900000).active) {
         best.reasons.push("news");
       } else if (live && gateCfg.cd && cooldownHit(row.t + 900000, best.long, best.setup)) {
         best.reasons.push("cooldown");
-      } else if (best.score >= C.RV_SCORE_MIN) {
+      } else if (best.score >= thrEff) {
         out.accepted = sig;
       } else if (best.score >= C.RV_WATCH_MIN) {
         sig.watchOnly = true;
@@ -2111,6 +2133,8 @@ section.card,#decision{scroll-margin-top:60px}
     const best = recs[0] || null;
     if (best && best.ok) {
       const mult = rvRiskMult(row, best.long);
+      // التحسين ① — نفس بوابة اتجاه H4 على مسار الاستعادة (اتساق القبول بين المسارين)
+      const thrEff = rvAcceptThreshold(row, best.long);
       const sig = {
         t: row.t, kind: "reclaim", long: best.long, grade: "RC", setup: best.setup,
         regime: row.regime, score: best.score, parts: best.parts, exhaustion: best.exhaustion,
@@ -2125,13 +2149,14 @@ section.card,#decision{scroll-margin-top:60px}
         setup_id: best.setupId || null, setup_state: best.setupState || null,
         entry_ref: best.entryRef != null && !isN(best.entryRef) ? +best.entryRef.toFixed(2) : null,
         entry_ref_kind: best.entryRefKind || "sweep",
-        retest: !!best.entryAfterRetest, gap: rvScoreGap(best.score, best.parts),
+        retest: !!best.entryAfterRetest, gap: rvScoreGap(best.score, best.parts, thrEff),
+        h4_counter: thrEff !== C.RV_SCORE_MIN,
       };
       if (live && gateCfg.news && newsInfo(row.t + 900000).active) {
         best.reasons.push("news");
       } else if (live && gateCfg.cd && cooldownHit(row.t + 900000, best.long, best.setup)) {
         best.reasons.push("cooldown");
-      } else if (best.score >= C.RV_SCORE_MIN) {
+      } else if (best.score >= thrEff) {
         out.accepted = sig;
       } else if (best.score >= C.RV_WATCH_MIN) {
         sig.watchOnly = true;
@@ -2200,7 +2225,7 @@ section.card,#decision{scroll-margin-top:60px}
       "RV_SCORE_MIN", "RV_WATCH_MIN", "RV_SWEEP_LOOKBACK", "RV_MSS_LOOKBACK",
       "RV_SL_BUFFER_ATR", "RV_ROOM_MIN_R", "RV_MAX_DIST_ATR", "RV_RISK_PCT", "RV_REARM_BARS",
       "RV_WATCH_MAX_BARS", "RV_RETEST_MAX_BARS", "RV_RETEST_TOL_ATR", "RV_DISP_BODY_ATR",
-      "RV_INTERNAL_MSS", "RV_FVG_MIN_ATR"];
+      "RV_INTERNAL_MSS", "RV_FVG_MIN_ATR", "RV_H4_FILTER", "RV_H4_COUNTER_MIN"];
     let applied = 0;
     if (!patch || typeof patch !== "object") return applied;
     for (const k of keys) {
@@ -2819,13 +2844,22 @@ section.card,#decision{scroll-margin-top:60px}
     return sessionGateOk(sigBarOpenMs + 900000);
   }
 
+  // التحسين ⑤ — وسم الجلسة للعرض فقط: آسيا 20–04 UTC • أوروبا 04–12 • أمريكا 12–20
+  // البوابات الرسمية (جلسة التنفيذ 5–20 UTC) تبقى كما هي في signalSessionOk — هذا مجرد وسم تفسيري
+  function sessionTagAr(sigBarOpenMs) {
+    const h = new Date((sigBarOpenMs || 0) + 900000).getUTCHours();
+    if (h >= 20 || h < 4) return "جلسة آسيا";
+    if (h < 12) return "جلسة أوروبا";
+    return "جلسة أمريكا";
+  }
+
   return {
     C, FACTOR_NAMES, REGIME_AR, SETUP_AR, RV_REJECT_AR,
     buildContext, evaluateSignal, evaluateWatch, watchLog, readiness,
     legacyLog, noteReject, setStopEvents, setGates, newsInfo, rejectSummary, gateCfg,
     buildTradePlan, // خطاف اختبار: خطة التداول (المسار القسري السوقي للتحسين 3)
     dashboard, signalsLog, shadowLog, effectiveThreshold, tp1FirstOutcome, shortBacktest, h1SlopeOk,
-    sessionGateOk, signalSessionOk,
+    sessionGateOk, signalSessionOk, sessionTagAr,
     evaluateReversal, evaluateReclaim, rvEvaluate, reversalsLog, setRVConfig, rvRiskMult, // V2.0
     rvSetupsPub, rvResetSetups, RV_STATES_AR, RV_PARTS_AR, // V2.1 — دورة حياة الفرصة
     macroState, momentumState, liquidityState, structureState, volState,
@@ -2996,6 +3030,8 @@ const SYMBOL = "XAUUSDT";
     const TRAIL_ON = MC.TRAIL_LIMIT !== false;
     const DEEP_ATR = MC.DEEP_LIMIT_ATR || 1.0;
     const TRAIL_DRIFT = MC.TRAIL_LIMIT_MAX_ATR || 1.5;
+    // التحسين ④ — عتبة تسليح التعادل المبكر (افتراضي 0.8R): بلوغ MFE العتبة قبل TP1 ينقل الستوب للدخول
+    const BE_TRIG = MC.BE_TRIGGER_R === undefined ? 0.8 : +MC.BE_TRIGGER_R;
     const long = sig.long;
     let entry = null, filledT = null, pending = 0, barsHeld = 0,
       tp1 = false, tp2 = false, be = false, sl = sig.sl_ref, mfeR = -Infinity;
@@ -3013,9 +3049,10 @@ const SYMBOL = "XAUUSDT";
     };
     const onTp1 = () => { tp1 = true; if (BE_MODE !== "close") { be = true; sl = beStopPx(); } };
     const beCtx = () => BE_MODE === "touch" ? {} : { beStop: BE_MODE === "close" ? null : beStopPx() };
-    const slLabel = () => tp1 ? (tp2 ? "TP2" : ((BE_MODE !== "touch" && !be) ? "TP1_SL" : "BE")) : "SL";
+    const slLabel = () => tp1 ? (tp2 ? "TP2" : ((BE_MODE !== "touch" && !be) ? "TP1_SL" : "BE")) : (be ? "BE" : "SL");
     const slExitR = () => {
-      if (BE_MODE === "touch" || !tp1) return tp1 ? +(0.40 * (sig.tp_r[0] || 0) + (tp2 ? 0.35 * (sig.tp_r[1] || 0) : 0)).toFixed(2) : -1;
+      // التحسين ④ — تعادل مُسلَّح مبكراً دون TP1: الخروج عند مستوى الوقف المُسلَّح (تعادل، أو تعادل+تكلفة في وضع cost)
+      if (!tp1) return be ? +((((sl - entry) * (long ? 1 : -1)) / distR)).toFixed(2) : -1;
       const banked = 0.40 * (sig.tp_r[0] || 0) + (tp2 ? 0.35 * (sig.tp_r[1] || 0) : 0);
       const remF = 1 - 0.40 - (tp2 ? 0.35 : 0);
       return +(banked + remF * (((sl - entry) * (long ? 1 : -1)) / distR)).toFixed(2); // المتبقي يخرج عند مستوى الوقف الفعلي (تعادل/أصلي/تعادل+تكلفة)
@@ -3071,6 +3108,13 @@ const SYMBOL = "XAUUSDT";
         for (const m of sig.tp_r) if (m > 0) tps.push(entry + (long ? m : -m) * sig.sl_dist);
         ev.push({ e: "FILL", t: b.t, p: entry });
       } else barsHeld++;
+      // التحسين ④ — تسليح التعادل المبكر عند +BE_TRIG: يُقيَّم من MFE الشموع المغلقة السابقة فقط
+      // (قبل تحديث MFE بشمعة الجارية) كي يبقى ترتيب اللمس داخل الشمعة الغامضة مجهولاً — «الوقف أولاً» محفوظ
+      if (!be && !tp1 && BE_MODE !== "close" && BE_TRIG > 0 &&
+          BE_TRIG < (sig.tp_r[0] || 0) && mfeR >= BE_TRIG) {
+        be = true; sl = beStopPx();
+        ev.push({ e: "BE_ARM", t: b.t, p: sl });
+      }
       // م2 — دقة MFE: الاحتساب يبدأ من لحظة الدخول. الدخول السوقي عند الافتتاح فتُحتسب شمعته كاملة،
       // وأمر معلّق التقى السعر داخل شمعة M15 (بعد افتتاحها) فمسار الشمعة الداخلي مجهول وقد يسبق
       // أعلى/أدنى الشمعة لحظة الالتقاط — تُستبعد شمعة الدخول ويُستأنف الاحتساب من الشمعة التي تليها.
@@ -3787,8 +3831,9 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const o = OUTCOME_AR[a.outcome] || OUTCOME_AR.OPEN;
     const evAr = { FILL: "تفعيل الدخول", TP1: "لمس الهدف الأول", TP2: "لمس الهدف الثاني",
       TP3: "لمس الهدف الثالث", BE: "خروج على التعادل", SL: "وقف خسارة كامل",
-      TIME: "خروج زمني (إغلاق الشمعة الثامنة)", EXPIRY: "انتهاء صلاحية الأمر دون تفعيل" };
-    const evCls = (e) => e === "SL" || e === "TIME" ? "neg" : e === "FILL" || e.startsWith("TP") ? "pos" : "";
+      TIME: "خروج زمني (إغلاق الشمعة الثامنة)", EXPIRY: "انتهاء صلاحية الأمر دون تفعيل",
+      BE_ARM: "تسليح التعادل المبكر — الستوب إلى الدخول (+0.8R)" };
+    const evCls = (e) => e === "SL" || e === "TIME" ? "neg" : e === "FILL" || e.startsWith("TP") || e === "BE_ARM" ? "pos" : "";
     const base = (a.entry !== null && a.entry !== undefined) ? a.entry :
       (s.style === "market" ? s.close : (s.limit || s.close));
     const hitOf = (name) => (a.ev || []).some((x) => x.e === name);
@@ -3819,7 +3864,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
           : " — لا تُحتسب رسمياً إلا إن لامس الأمر المعلق داخل النافذة."}</div>`
         : "");
     return `<div class="log-detail">
-      <div style="margin-bottom:4px"><b>${o.t}</b>${a.m1Bars > 0 ? ` <span class="badge cur" style="font-size:.66rem">⚡ دُقق بدقائق 1m</span>` : ""}${rTxt}${netTxt}${barsTxt}
+      <div style="margin-bottom:4px"><b>${o.t}</b> <span class="badge mut" style="font-size:.66rem">${EMP.sessionTagAr(s.t)}</span>${a.m1Bars > 0 ? ` <span class="badge cur" style="font-size:.66rem">⚡ دُقق بدقائق 1m</span>` : ""}${rTxt}${netTxt}${barsTxt}
         <span class="a-note">— لمس محافظ (الوقف أولاً)</span></div>
       ${sessLine}
       ${chips}${evLines ? `<div style="margin-top:8px">${evLines}</div>` : ""}
@@ -4140,6 +4185,15 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const ds = disciplineState();
     return (ds.twoLosses || ds.capHit) && lockOverrideDay !== ds.today;
   }
+
+  // التحسين ② (2026-12-18) — حارس الخسارتين التلقائي: بعد خسارتين متتاليتين مكتملتين اليوم
+  // (أو −2R اليوم) تُخفَّض تنبيهات القرار الرسمي (القبول) إلى تنبيه مراقبة هادئ حتى بداية يوم جديد.
+  // الإشارات تظل تُسجَّل وتُدقَّق في السجل كالمعتاد، وإدارة الصفقة الحية لا تتأثر،
+  // والتنبيه الرسمي يعود تلقائياً مع أول يوم جديد — بلا أي إعداد يدوي.
+  function disciplinePauseActive() {
+    const ds = disciplineState();
+    return ds.twoLosses || ds.capHit;
+  }
   function disciplineLockHtml() {
     const ds = disciplineState();
     const reason = ds.twoLosses && ds.capHit ? "خسارتان متتاليتان + −2R اليوم"
@@ -4379,7 +4433,7 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         (s.atr > 0 ? ` | ATR: ${fmt2(s.atr)}$ (الوقف ${(s.sl_dist / s.atr).toFixed(2)}×)` : "") +
         (() => { const eb = s.style === "market" ? s.close : (s.limit || s.close), b = s.tp_r[0] > 0 ? s.tp_r[0] : 1;
           return `\nالأهداف: ` + s.tp_r.filter((m) => m > 0).map((m, i) => `TP${i + 1} ${fmt2(eb + (s.long ? m : -m) * s.sl_dist)}$`).join(" · ") +
-            `\nالإدارة: لمس +${+b.toFixed(2)}R → انقل الستوب للدخول (${fmt2(eb)}$)`; })() + sessWarn + spreadWarn };
+            `\nالإدارة: بلوغ +0.8R أو لمس TP1 (+${+b.toFixed(2)}R) → انقل الستوب للدخول (${fmt2(eb)}$) • 8 شموع بلا هدف → خروج زمني`; })() + sessWarn + spreadWarn };
   }
 
   // ── مركز التنبيهات: سجل دائم داخل الصفحة + عدّاد غير مقروء في الجرس وعنوان التبويب ──
@@ -4516,6 +4570,15 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
       try { EMP.noteReject(d.signal.t, d.signal.long, "spread"); } catch (e) { /* */ }
       return;
     }
+    // التحسين ② — نفس حارس الخسارتين على قبولات محرك الاتجاه: نغمة مراقبة بدل القرار الرسمي حتى يوم جديد
+    if (alertsOn && disciplinePauseActive()) {
+      const s = d.signal;
+      notifPush({ cat: "watch", title: "🔒 قبول مؤجل — حارس الانضباط مفعّل حتى بداية يوم جديد",
+        body: `${s.long ? "شراء" : "بيع"} درجة ${s.score}% • ${EMP.SETUP_AR[s.setup] || s.setup} — الإشارة مسجلة في السجل، لا قرار رسمي بعد خسارتين متتاليتين اليوم`,
+        browTitle: "قبول مؤجل — حارس الانضباط", tgText: null,
+        pattern: [[620, 0.10], [620, 0.10]], sigT: s.t, offSession: !EMP.signalSessionOk(s.t) });
+      return;
+    }
     if (alertsOn) notifySignal(d.signal, d);
   }
 
@@ -4532,14 +4595,15 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
     const b = s.tp_r[0] > 0 ? s.tp_r[0] : 1;
     const eb = s.style === "market" ? s.close : (s.limit || s.close);
     return { dirTxt,
-      body: `${dirTxt} • درجة ${s.score}% • ${setupAr}\n` +
+      body: `${dirTxt} • درجة ${s.score}% • ${setupAr} • ${EMP.sessionTagAr(s.t)}\n` +
+        (s.h4_counter ? `عتبة 80 (التحسين ①): الانعكاس عكس ترند H4 — عتبة 70 محفوظة للانعكاس مع الاتجاه\n` : "") +
         `الدخول: ${entry} | الوقف: ${fmt2(s.sl_ref)}$ | السعر: ${fmt2(dash.close)}$` +
         (s.atr > 0 ? ` | ATR: ${fmt2(s.atr)}$ (الوقف ${(s.sl_dist / s.atr).toFixed(2)}×)` : "") +
         (s.level != null && isFinite(s.level) ? `\nمستوى الاصطياد: ${fmt2(s.level)}$` +
           (isFinite(s.sweep_ago) ? ` قبل ${Math.round(s.sweep_ago)} شمعة` : "") : "") +
         (s.entry_ref != null ? ` | مرجع الدخول: ${fmt2(s.entry_ref)}$${s.retest ? " (بعد إعادة اختبار)" : ""}` : "") +
         (() => { return `\nالأهداف: ` + s.tp_r.filter((m) => m > 0).map((m, i) => `TP${i + 1} ${fmt2(eb + (s.long ? m : -m) * s.sl_dist)}$`).join(" · ") +
-          `\nالإدارة: لمس +${+b.toFixed(2)}R → انقل الستوب للدخول (${fmt2(eb)}$)` +
+          `\nالإدارة: بلوغ +0.8R أو لمس TP1 (+${+b.toFixed(2)}R) → انقل الستوب للدخول (${fmt2(eb)}$) • 8 شموع بلا هدف → خروج زمني` +
           `\nالمخاطرة: ${(+s.risk_pct * 100).toFixed(2)}% من الحساب (الاتجاه الأكبر ×${s.htf_mult})`; })() + sessWarn };
   }
 
@@ -4563,6 +4627,16 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         pattern: rv.long ? [[880, 0.12], [1040, 0.16]] : [[700, 0.12], [560, 0.16]],
         sigT: rv.t, offSession: !EMP.signalSessionOk(rv.t) });
     } else {
+      // التحسين ② — قبول مؤجل: بعد خسارتين متتاليتين اليوم يُستبدل القرار الرسمي بنغمة مراقبة هادئة
+      // حتى بداية يوم جديد — الإشارة نفسها تظل مسجلة ومُدققة في السجل
+      if (disciplinePauseActive()) {
+        notifPush({ cat: "watch", title: "🔒 قبول مؤجل — حارس الانضباط مفعّل حتى بداية يوم جديد",
+          body: `${dirTxt} درجة ${rv.score}% • ${body.replace(/\n/g, " • ")}`,
+          browTitle: "قبول مؤجل — حارس الانضباط", tgText: null,
+          pattern: [[620, 0.10], [620, 0.10]],
+          sigT: rv.t, offSession: !EMP.signalSessionOk(rv.t) });
+        return;
+      }
       // قبول انعكاس — نغمة صاعدة/هابطة عالية مميزة + كل القنوات حسب تفضيل الفئة
       notifPush({ cat: "reversal", title: dirTxt, body: body.replace(/\n/g, " • "),
         browTitle: dirTxt, tgText: `🟡 EASY MONEY PRO — انعكاس\n${body}\n${fmtCairo(rv.t + 900000)} بتوقيت مصر`,
@@ -6074,6 +6148,12 @@ window.EMP_SNAPSHOT = {"t": 1794701700000, "close": 3824.03, "macro": "هابط"
         check("تدقيق ALL", rAll.outcome === "ALL" && rAll.rProxy === 1.56, `rProxy=${rAll.rProxy} (0.40×1.0+0.35×1.6+0.25×2.4)`);
         const rSL = await m1.auditEval(sig, [mk(sig.t + 900000, 3800, 3802, 3788, 3795)], null, C8);
         check("تدقيق SL", rSL.outcome === "SL" && rSL.rProxy === -1);
+        // التحسين ④ — تسليح التعادل المبكر: بلوغ +0.9R دون TP1 ثم تراجع → خروج تعادل 0R (كان سيخرج −1R)
+        const rBE = await m1.auditEval(sig, [
+          mk(sig.t + 900000, 3800, 3809, 3803, 3806),
+          mk(sig.t + 2 * 900000, 3806, 3807, 3798, 3799)], null, C8);
+        check("التحسين ④: تعادل مبكر عند +0.8R", rBE.outcome === "BE" && rBE.rProxy === 0,
+          `outcome=${rBE.outcome} rProxy=${rBE.rProxy} (ev=${(rBE.ev || []).map((x) => x.e).join(">")})`);
         // م1: علم «محسوم محافظًا» — شمعة غامضة (وقف وهدف معاً) وحسم الدقائق مطلوب
         const ambBar = [mk(sig.t + 900000, 3800, 3826, 3785, 3800)];
         const rCons = await m1.auditEval(sig, ambBar, async () => null, C8);
